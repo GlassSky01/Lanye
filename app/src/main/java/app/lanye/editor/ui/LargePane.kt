@@ -10,7 +10,6 @@ import app.lanye.editor.data.friendly
 class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
     private val stack = arrayListOf<Long>()
     private val reading = a.label("", 16, Paper.text, lines = 0)
-    private var pageStart = PageStart(reading)
     private val scroll = a.scroll(reading)
     private val info = a.label("", 13, secondary, align = Gravity.CENTER)
     private val previous = a.icon(R.drawable.ic_prev, "上一段", blue) {
@@ -25,9 +24,10 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
             a.typography { style() }
         }))
         reading.setTextIsSelectable(true)
+        reading.reserveTap(s) { reading.hasSelection() }
         reading.simpleWrapping()
         reading.highlightColor = Paper.selection
-        reading.pad(22, 18, 22, 36)
+        reading.pad(22, READING_GAP_DP)
         if (doc.kind != Kind.TEXT) reading.typeface = Typeface.MONOSPACE
         put(scroll, fill, 0, 1f)
         divider()
@@ -48,9 +48,8 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
     }
 
     override fun readingEdges(head: Int, foot: Int) {
-        pageStart.place(head)
+        reading.pagePadding(head, foot)
     }
-    override fun readingChanged(clear: Boolean) { if (clear) pageStart.release(animated = true) }
 
     private fun drawPage() {
         val size = formatBytes(doc.size)
@@ -76,7 +75,6 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
             else if (forward) stack.add(page.start)
             else if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
             page = it
-            pageStart = PageStart(reading)
             drawPage()
         }
     }

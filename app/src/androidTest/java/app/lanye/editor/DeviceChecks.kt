@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.content.*
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.os.*
 import android.text.Spanned
@@ -16,6 +17,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.accessibility.AccessibilityNodeInfo
@@ -34,7 +36,9 @@ import app.lanye.editor.ui.dp
 import app.lanye.editor.ui.SourceEdit
 import app.lanye.editor.ui.DocumentScreen
 import app.lanye.editor.ui.Paper
+import app.lanye.editor.ui.Pane
 import app.lanye.editor.ui.TextSource
+import app.lanye.editor.ui.ZoomImage
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -189,6 +193,27 @@ class DeviceChecks : Instrumentation() {
         }
     }
 
+    private fun imageBounds(activity: MainActivity, mode: ReadingMode) {
+        val bitmap = Bitmap.createBitmap(24, 100, Bitmap.Config.ARGB_8888)
+        val image = ZoomImage(activity)
+        val picture = BitmapDrawable(activity.resources, bitmap)
+        val page = RectF(0f, 0f, picture.intrinsicWidth.toFloat(), picture.intrinsicHeight.toFloat())
+        val gap = activity.dp(12)
+        try {
+            image.layout(0, 0, activity.dp(320), activity.dp(640))
+            image.display(picture)
+            image.edges(mode.top.height, mode.bottom.height)
+            image.imageMatrix.mapRect(page)
+            check(kotlin.math.abs(page.top - mode.top.height - gap) < 1f)
+            check(kotlin.math.abs(image.height - page.bottom - mode.bottom.height - gap) < 1f)
+            check(page.left >= 0f && page.right <= image.width)
+            report.appendLine("OK  Fit-to-page for images and PDF keeps both edges inside the measured tools")
+        } finally {
+            image.setImageDrawable(null)
+            bitmap.recycle()
+        }
+    }
+
     private fun samples() {
         val start = Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         val activity = startActivitySync(start) as MainActivity
@@ -227,6 +252,7 @@ class DeviceChecks : Instrumentation() {
                 reader.getLocationInWindow(pagePosition)
                 check(pagePosition[1] == 0)
                 checkFloatingControls(activity, views)
+                imageBounds(activity, requireNotNull(views.filterIsInstance<Pane>().single().readingMode))
                 pageGesture(activity, reader, activity.dp(114))
                 check(activity.screen.where.immersive)
             }
@@ -238,7 +264,7 @@ class DeviceChecks : Instrumentation() {
                 reader.scrollTo(0, 84)
                 val title = views.filterIsInstance<TextView>().first { it.text.toString() == "你好，蓝页" }
                 title.getLocationInWindow(pagePosition)
-                pageGesture(activity, reader, duration = android.view.ViewConfiguration.getLongPressTimeout() + 40L)
+                pageGesture(activity, reader, duration = ViewConfiguration.getLongPressTimeout() + 40L)
                 check(activity.screen.where.immersive)
                 pageGesture(activity, reader)
             }
@@ -255,6 +281,7 @@ class DeviceChecks : Instrumentation() {
                 report.appendLine("OK  User drag hides chrome, long press stays immersive, tap overlays controls without shifting text")
             }
             readingLinks(activity, ::onScreen)
+            documentSelection(activity, ::onScreen)
             responsiveReading(activity, ::onScreen)
             illustrations(activity, ::onScreen)
             onUiThread { activity.open(Document.new("embedded.html"), preview = true) }
@@ -285,6 +312,10 @@ class DeviceChecks : Instrumentation() {
                 report.appendLine("OK  Dragging inside the source editor keeps its commands visible")
                 report.appendLine("OK  Local code line anchor")
                 val before = editor.text.toString()
+                val firstBreak = before.indexOf('\n')
+                editor.setSelection(0, firstBreak + 2)
+                check(editor.text.substring(editor.selectionStart, editor.selectionEnd).contains('\n'))
+                editor.setSelection(before.length)
                 editor.text.append("\n// Test")
                 views.first { it.contentDescription == "撤销" }.performClick()
                 check(editor.text.toString() == before)
@@ -294,8 +325,26 @@ class DeviceChecks : Instrumentation() {
                 report.appendLine("OK  Android editor undo / redo")
                 activity.open(Document.demo(Document.demos[1]))
             }
-            onScreen({ views -> views.any { it.contentDescription?.startsWith("C3 ") == true } }) { views ->
+            onScreen({ views -> views.any { it.contentDescription?.startsWith("C3 ") == true && it.height > 0 } }) { views ->
                 check(views.any { it.contentDescription?.startsWith("D5 ") == true && it.contentDescription.contains('\n') })
+                val mode = requireNotNull(views.filterIsInstance<Pane>().single().readingMode)
+                val cell = views.first { it.contentDescription?.startsWith("A1 ") == true }
+                val pos = IntArray(2)
+                views.filterIsInstance<TextView>().single { it.text.toString() == "#" }.getLocationInWindow(pos)
+                check(pos[1] == mode.top.height + activity.dp(12))
+                cell.getLocationInWindow(pos)
+                val t = SystemClock.uptimeMillis()
+                for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(t, t + action * 20, action,
+                        pos[0] + activity.dp(10f), pos[1] + cell.height / 2f, 0)
+                    try { check(activity.dispatchTouchEvent(event)) } finally { event.recycle() }
+                }
+                check(!activity.screen.where.immersive)
+            }
+            dialogClick("编辑 A1", "取消")
+            onScreen({ views -> activity.hasWindowFocus() && views.any { it.contentDescription == "清屏阅读" && it.isShown } }) { views ->
+                check(!activity.screen.where.immersive)
+                report.appendLine("OK  CSV header clears both tool rows and tapping A1 edits without toggling")
                 views.first { it.contentDescription == "清屏阅读" }.performClick()
                 check(!views.first { it.contentDescription?.startsWith("C3 ") == true }.isClickable)
             }
@@ -483,25 +532,42 @@ class DeviceChecks : Instrumentation() {
             pageGesture(activity, views.filterIsInstance<Reader>().single(), activity.dp(70))
         }
         reading(2) { activity.back() }
-        reading(0) { views ->
-            check(hidden(views))
+        fun verifyEdges(views: List<View>) {
             val reader = views.filterIsInstance<Reader>().single()
+            val mode = requireNotNull(views.filterIsInstance<Pane>().single().readingMode)
             val first = views.filterIsInstance<TextView>().single { it.text.toString() == "你好，蓝页" }
             val last = views.filterIsInstance<TextView>().single { it.text.contains("了解 Markdown 语法") }
             val origin = IntArray(2)
             reader.scrollTo(0, 0)
             first.getLocationInWindow(origin)
-            check(origin[1] == activity.dp(12) + activity.dp(10))
+            check(origin[1] == mode.top.height + activity.dp(12))
             reader.scrollTo(0, first.top)
             first.getLocationInWindow(origin)
             check(origin[1] == 0)
             reader.scrollTo(0, reader.getChildAt(0).height)
             last.getLocationInWindow(origin)
-            check(origin[1] + last.height + activity.dp(70) == reader.height)
+            check(origin[1] + last.height + mode.bottom.height + activity.dp(12) == reader.height)
             reader.scrollTo(0, 0)
-            pageGesture(activity, reader)
-            report.appendLine("OK  Document padding scrolls away at both edges without a fixed window inset")
+        }
+        reading(0) { views ->
+            check(hidden(views))
+            verifyEdges(views)
+            pageGesture(activity, views.filterIsInstance<Reader>().single())
             report.appendLine("OK  Back carries current clear mode into an earlier non-immersive document")
+        }
+        waitForIdleSync()
+        SystemClock.sleep(220)
+        waitFor({ views -> views.any { it.contentDescription == "清屏阅读" && it.isShown } }) { views ->
+            verifyEdges(views)
+            pageGesture(activity, views.filterIsInstance<Reader>().single())
+            check(activity.screen.where.immersive)
+            report.appendLine("OK  Either mode reserves the measured controls plus 12 dp only at the scrollable ends")
+        }
+        reading(0) { views ->
+            check(views.filterIsInstance<Reader>().single().scrollY == 0)
+            pageGesture(activity, views.filterIsInstance<Reader>().single())
+            check(!activity.screen.where.immersive)
+            report.appendLine("OK  Tapping the same empty area hides and restores controls without moving text")
         }
         waitForIdleSync()
         SystemClock.sleep(220)
@@ -526,6 +592,97 @@ class DeviceChecks : Instrumentation() {
             }
             report.appendLine("OK  Rapid toggles restore both toolbars and reset their transforms")
         }
+    }
+
+    private fun documentSelection(activity: MainActivity,
+                                  waitFor: ((List<View>) -> Boolean, (List<View>) -> Unit) -> Unit) {
+        val host = activity.screen as DocumentScreen
+        val first = "alpha " + "word ".repeat(12) + "one"
+        val source = "val count = 1\n    println(count)"
+        val markdown = "$first\n\n[bravo](#top) second\n\n~~~kotlin\n$source\n~~~\n\n" +
+            "|名|值|\n|---|---|\n|甲|乙|"
+        val expected = "$first\nbravo second\n$source\n名\t值\n甲\t乙"
+        var down = 0L
+        fun touch(action: Int, point: Pair<Float, Float>) {
+            if (action == MotionEvent.ACTION_DOWN) down = SystemClock.uptimeMillis()
+            val e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, point.first, point.second, 0)
+            try { check(activity.dispatchTouchEvent(e)) } finally { e.recycle() }
+        }
+        fun point(view: TextView, index: Int): Pair<Float, Float> {
+            val pos = IntArray(2)
+            view.getLocationInWindow(pos)
+            val layout = view.layout
+            val line = layout.getLineForOffset(index)
+            return Pair(pos[0] + view.totalPaddingLeft + layout.getPrimaryHorizontal(index),
+                pos[1] + view.totalPaddingTop + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f)
+        }
+        fun dragHandle(label: TextView, index: Int, destination: Int, start: Boolean) {
+            val at = point(label, index)
+            val next = point(label, destination)
+            val line = label.layout.getLineForOffset(index)
+            val dx = activity.dp(if (start) -7 else 7)
+            val dy = (label.layout.getLineBottom(line) - label.layout.getLineTop(line)) / 2f + activity.dp(5)
+            touch(MotionEvent.ACTION_DOWN, Pair(at.first + dx, at.second + dy))
+            touch(MotionEvent.ACTION_MOVE, Pair(next.first + dx, next.second + dy))
+            touch(MotionEvent.ACTION_UP, Pair(next.first + dx, next.second + dy))
+        }
+        lateinit var start: TextView
+        lateinit var end: TextView
+        onUiThread {
+            host.where.pos = 0
+            host.where.point = null
+            host.replaceText(TextSource(Decoded(markdown, TextFormat()), null))
+        }
+        waitFor({ views -> views.any { it is TextView && it.text.toString() == first && it.width > 0 } }) { views ->
+            val labels = views.filterIsInstance<TextView>()
+            start = labels.single { it.text.toString() == first }
+            end = labels.single { it.text.toString() == "bravo second" }
+            touch(MotionEvent.ACTION_DOWN, point(start, 2))
+        }
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 180)
+        onUiThread {
+            val selection = requireNotNull(host.selection)
+            check(selection.selectedText() == "alpha")
+            val target = point(end, 5)
+            touch(MotionEvent.ACTION_MOVE, target)
+            touch(MotionEvent.ACTION_UP, target)
+            check(selection.selectedText() == "$first\nbravo")
+            dragHandle(end, 5, end.length(), start = false)
+            check(selection.selectedText() == "$first\nbravo second")
+            dragHandle(start, 0, 6, start = true)
+            check(selection.selectedText() == first.substring(6) + "\nbravo second")
+            check(!host.where.immersive && host === activity.screen)
+            report.appendLine("OK  Both handles adjust a selection across lines without following the link or switching modes")
+            check(host.shortcut(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+            check(selection.selectedText() == expected) { selection.selectedText() }
+            report.appendLine("OK  Long press spans wrapped paragraphs, links, code and table cells without copying UI labels")
+        }
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        waitFor({ host.selection == null }) {
+            check(host === activity.screen && !host.where.immersive)
+            val tapAt = point(start, 2)
+            touch(MotionEvent.ACTION_DOWN, tapAt)
+            touch(MotionEvent.ACTION_UP, tapAt)
+            check(host.where.immersive)
+            report.appendLine("OK  Back dismisses the selection, then tapping ordinary text hides the controls")
+        }
+        waitForIdleSync()
+        SystemClock.sleep(250)
+        onUiThread { touch(MotionEvent.ACTION_DOWN, point(start, 2)) }
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 180)
+        onUiThread {
+            val finish = point(end, 5)
+            touch(MotionEvent.ACTION_MOVE, finish)
+            touch(MotionEvent.ACTION_UP, finish)
+            check(requireNotNull(host.selection).selectedText() == "$first\nbravo")
+            pageGesture(activity, host)
+            check(host.selection == null && host.where.immersive)
+            pageGesture(activity, host)
+            check(!host.where.immersive)
+            report.appendLine("OK  In clear mode one tap dismisses a selection, a second tap restores the controls")
+        }
+        waitForIdleSync()
+        SystemClock.sleep(200)
     }
 
     private fun responsiveReading(activity: MainActivity,

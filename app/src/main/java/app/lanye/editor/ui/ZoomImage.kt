@@ -26,6 +26,10 @@ class ZoomImage(context: Context) : ImageView(context) {
     private var dy = 0f
     private var turns = 0
     private var minScale = 1f
+    private var head = 0
+    private var foot = 0
+    private val usableHeight get() = (height - head - foot).coerceAtLeast(1)
+    private val centerY get() = head + usableHeight / 2f
     var tapped: ((Float, Float) -> Unit)? = null
     var swipe: ((Boolean) -> Unit)? = null
     var scaled: ((Int) -> Unit)? = null
@@ -94,12 +98,20 @@ class ZoomImage(context: Context) : ImageView(context) {
     }
     fun rotate() { turns = (turns + 1) % 4; reset() }
     fun reset() { zoom = 1f; dx = 0f; dy = 0f; update() }
-    fun scaleAt(factor: Float, x: Float = width / 2f, y: Float = height / 2f) {
+    fun edges(top: Int, bottom: Int) {
+        val gap = context.dp(READING_GAP_DP)
+        if (head == top + gap && foot == bottom + gap) return
+        head = top + gap
+        foot = bottom + gap
+        update()
+    }
+
+    fun scaleAt(factor: Float, x: Float = width / 2f, y: Float = centerY) {
         val before = zoom
         zoom = (zoom * factor).coerceIn(1f, 8f)
         val ratio = zoom / before
         dx = (dx - x + width / 2f) * ratio + x - width / 2f
-        dy = (dy - y + height / 2f) * ratio + y - height / 2f
+        dy = (dy - y + centerY) * ratio + y - centerY
         update()
     }
 
@@ -108,17 +120,17 @@ class ZoomImage(context: Context) : ImageView(context) {
         if (width < 1 || height < 1 || d.intrinsicWidth <= 0 || d.intrinsicHeight <= 0) return
         val w = (if (turns % 2 == 0) d.intrinsicWidth else d.intrinsicHeight).toFloat()
         val h = (if (turns % 2 == 0) d.intrinsicHeight else d.intrinsicWidth).toFloat()
-        minScale = min(width / w, height / h)
+        minScale = min(width / w, usableHeight / h)
         val scale = zoom * minScale
         val maxX = max(0f, (w * scale - width) / 2f)
-        val maxY = max(0f, (h * scale - height) / 2f)
+        val maxY = max(0f, (h * scale - usableHeight) / 2f)
         dx = dx.coerceIn(-maxX, maxX)
         dy = dy.coerceIn(-maxY, maxY)
         imageMatrix = Matrix().apply {
             postTranslate(-d.intrinsicWidth / 2f, -d.intrinsicHeight / 2f)
             postRotate(turns * 90f)
             postScale(scale, scale)
-            postTranslate(width / 2f + dx, height / 2f + dy)
+            postTranslate(width / 2f + dx, centerY + dy)
         }
         scaled?.invoke(percent)
     }
@@ -165,7 +177,7 @@ class ImagePane(s: DocumentScreen) : Pane(s) {
             image.scaled = { amount.text = a.getString(R.string.zoom, it) }
             image.display(draw)
             put(image, fill, 0, 1f)
-            image.tapped = { _, _ -> exitReading() }
+            image.tapped = { _, _ -> toggleReading() }
             (draw as? Animatable)?.start()
             val actions = a.row(Gravity.CENTER)
             actions.put(a.icon(R.drawable.ic_minus, "缩小") { image.scaleAt(.7f) }, 52, 48)
@@ -175,8 +187,9 @@ class ImagePane(s: DocumentScreen) : Pane(s) {
             actions.gap(14)
             actions.put(a.icon(R.drawable.ic_rotate, "顺时针旋转") { image.rotate() }, 52, 48)
             put(actions, fill, 60)
-            readingArea(image, exitOnTap = false)
+            readingArea(image, toggleOnTap = false)
         }
     }
+    override fun readingEdges(head: Int, foot: Int) { image.edges(head, foot) }
     override fun stop() { (image.drawable as? Animatable)?.stop(); image.setImageDrawable(null) }
 }

@@ -10,6 +10,16 @@ import app.lanye.editor.R
 import app.lanye.editor.core.*
 import app.lanye.editor.data.*
 
+// Android posts button clicks after ACTION_UP. Reserve the gesture on DOWN so the page
+// does not switch modes before the button or cell receives its click.
+@android.annotation.SuppressLint("ClickableViewAccessibility")
+internal fun View.reserveTap(screen: DocumentScreen, interactive: () -> Boolean = { true }) {
+    setOnTouchListener { _, event ->
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && interactive()) screen.claimTouch()
+        false
+    }
+}
+
 data class TextSource(
     val decoded: Decoded,
     val hash: String?,
@@ -21,6 +31,7 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
         get() = requireNotNull(where.doc)
         set(value) { where.doc = value }
     private var pane: Pane? = null
+    internal var selection: DocumentSelection? = null
     val overlays get() = pane?.let { it.readingMode != null && it.previewing } == true
     fun updateInsets() { pane?.readingMode?.insets() }
 
@@ -106,9 +117,10 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
         if (where.pos >= 0) library.position(doc, where.pos, where.preview, where.point)
     }
     fun claimTouch() { pane?.readingMode?.claimed() }
-    override fun back() = pane?.back() == true
+    fun captureSelection() { pane?.readingMode?.captureSelection() }
+    override fun back() = selection?.clear() == true || pane?.back() == true
     override fun leave(next: () -> Unit) { pane?.leave(next) ?: next() }
-    override fun shortcut(key: KeyEvent) = pane?.shortcut(key) ?: false
+    override fun shortcut(key: KeyEvent) = selection?.shortcut(key) == true || pane?.shortcut(key) == true
     override fun pause() { pane?.pause(); checkpoint() }
     override fun stop() {
         checkpoint()
@@ -129,13 +141,13 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
     open val previewing get() = true
     protected val clearReading get() = readingMode?.active == true
     protected val readingAction = Action(R.drawable.ic_fullscreen, "清屏阅读") { enterReading() }
-    protected fun readingArea(content: View, toolbar: Boolean = true, exitOnTap: Boolean = true) {
+    protected fun readingArea(content: View, toolbar: Boolean = true, toggleOnTap: Boolean = true) {
         if (toolbar && bar.findViewWithTag<View>("reading") == null) {
             bar.addView(a.icon(readingAction.icon, readingAction.title, blue, readingAction.run).apply { tag = "reading" },
                 bar.childCount - 1, LayoutParams(a.dp(48), a.dp(48)))
         }
         showHeader()
-        val mode = ReadingMode(this, content, exitOnTap)
+        val mode = ReadingMode(this, content, toggleOnTap)
         readingMode = mode
         mode.sync()
         if (where.immersive) mode.enter(inherited = true)
@@ -150,6 +162,7 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
         divider()
     }
     protected open fun enterReading() { readingMode?.enter() }
+    protected fun toggleReading() { readingMode?.toggle() }
     fun exitReading() = readingMode?.exit() == true
     open fun readingChanged(clear: Boolean) {}
     open fun readingEdges(head: Int, foot: Int) {}

@@ -20,8 +20,7 @@ class Grid(
     private val rowCount = 36
     private val colCount = 12
     private val body = a.column()
-    private var pageStart = PageStart(body)
-    private val scroller = a.scroll(body).apply { isFillViewport = false }
+    private val scroller = a.scroll(body).apply { isFillViewport = false; clipToPadding = false }
     private val horizontal = ScrollWindow(screen, scroller, stretch = true)
     private val editableCells = mutableListOf<TextView>()
     private val linked = mutableSetOf<TextView>()
@@ -33,7 +32,7 @@ class Grid(
 
     fun edges(head: Int, foot: Int) {
         footer = foot
-        pageStart.place(head)
+        scroller.pagePadding(head, foot)
         pinTrack()
     }
 
@@ -44,7 +43,6 @@ class Grid(
 
     fun readingChanged(clear: Boolean) {
         immersive = clear
-        if (clear) pageStart.release(animated = true)
         pinTrack()
         editableCells.forEach(::configureCell)
     }
@@ -96,8 +94,6 @@ class Grid(
     }
 
     private fun drawTable() {
-        pageStart = PageStart(body)
-        if (immersive) pageStart.release()
         editableCells.clear()
         linked.clear()
         val candidates = mutableListOf<Pair<TextView, String>>()
@@ -135,7 +131,8 @@ class Grid(
                 val view = cell(preview, first = i == 0)
                 view.contentDescription = Delimited.columnName(j) + (i + 1) + " " + value.take(100)
                 view.tap(if (i == 0) Paper.subtle else white, 0) { if (!immersive) edit(i, j) }
-                // A long press reaches cells that the floating controls would otherwise cover.
+                view.reserveTap(screen) { !immersive }
+                // A long press can edit directly without first revealing the controls.
                 view.setOnLongClickListener {
                     screen.claimTouch()
                     edit(i, j)

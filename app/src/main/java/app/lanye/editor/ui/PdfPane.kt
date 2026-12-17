@@ -77,7 +77,7 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
         tools.put(a.icon(R.drawable.ic_minus, "缩小") { image.scaleAt(.72f) }, 46, 48)
         tools.put(a.icon(R.drawable.ic_add, "放大") { image.scaleAt(1.4f) }, 46, 48)
         put(tools, fill, 60)
-        readingArea(frame, exitOnTap = false)
+        readingArea(frame, toggleOnTap = false)
         bound = runCatching {
             a.bindService(Intent(a, PdfService::class.java), connection, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
@@ -130,8 +130,9 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
                 return
             }
         }
-        exitReading()
+        toggleReading()
     }
+    override fun readingEdges(head: Int, foot: Int) { image.edges(head, foot) }
     override fun stop() {
         if (bound) { a.unbindService(connection); bound = false }
         image.setImageDrawable(null)

@@ -60,8 +60,10 @@ object Paper {
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 fun Context.dp(value: Float): Float = value * resources.displayMetrics.density
 
+internal const val MAX_COPY_CHARS = 150_000
+
 fun Activity.copyText(value: CharSequence) {
-    if (value.length > 150_000) {
+    if (value.length > MAX_COPY_CHARS) {
         alert("内容太长", "请选中需要的片段再复制，或另存为文件。")
         return
     }

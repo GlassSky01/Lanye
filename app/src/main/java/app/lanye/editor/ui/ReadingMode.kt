@@ -19,7 +19,7 @@ private fun View.legacyEdgeWidth(): Int {
     return minOf(context.dp(18), zone.left, zone.right)
 }
 
-/** The document gets the full window. Only the floating controls need space for system UI. */
+/** The page scrolls under the controls. Stable side insets protect text in landscape. */
 @Suppress("DEPRECATION")
 class ReadingBars(
     private val window: Window, private val container: FrameLayout, private val changed: () -> Unit
@@ -118,34 +118,16 @@ class ReadingBars(
     }
 }
 
-/**
- * Show the first line below the controls when opening a fresh page. This one-time offset is
- * outside the scroll range. Revealing the controls later never changes the reading position.
- */
-class PageStart(private val body: View) {
-    private var fresh = true
-    fun place(head: Int) {
-        if (fresh) body.translationY = head.toFloat()
-    }
-
-    fun reset(head: Int) {
-        body.animate().cancel()
-        fresh = true
-        place(head)
-    }
-
-    fun release(animated: Boolean = false) {
-        if (!fresh) return
-        fresh = false
-        if (animated && body.translationY > 0 && body.isLaidOut && ValueAnimator.areAnimatorsEnabled()) {
-            body.animate().translationY(0f).setDuration(ReadingMode.DURATION_MS)
-                .setInterpolator(AccelerateDecelerateInterpolator()).start()
-        } else body.translationY = 0f
-    }
+// Reserve the measured tools plus a small gap in the scrollable document, in both modes.
+internal const val READING_GAP_DP = 12
+internal fun View.pagePadding(head: Int, foot: Int) {
+    val gap = context.dp(READING_GAP_DP)
+    if (paddingTop != head + gap || paddingBottom != foot + gap)
+        setPadding(paddingLeft, head + gap, paddingRight, foot + gap)
 }
 
 /** Keep the content attached during a drag. Animate the controls independently of page layout. */
-class ReadingMode(private val pane: Pane, val content: View, private val exitOnTap: Boolean) {
+class ReadingMode(private val pane: Pane, val content: View, private val toggleOnTap: Boolean) {
     private fun controls() = pane.a.column().apply {
         setBackgroundColor(white)
         isClickable = true // The gaps between buttons must not activate links underneath.
@@ -218,12 +200,17 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
         val foot = if (bottom.childCount == 0) bottom.paddingBottom else bottom.measuredHeight
         if (pane.previewing) pane.readingEdges(head, foot)
         val area = if (pane.previewing) height else maxOf(0, height - head - foot)
-        content.measure(w, View.MeasureSpec.makeMeasureSpec(area, View.MeasureSpec.EXACTLY))
+        // A side navigation bar or camera cutout can obscure the end of every line.
+        // Use the same stable side insets as the controls, even while they are hidden.
+        val pageWidth = (width - top.paddingLeft - top.paddingRight).coerceAtLeast(0)
+        content.measure(View.MeasureSpec.makeMeasureSpec(pageWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(area, View.MeasureSpec.EXACTLY))
     }
 
     fun layout(width: Int, height: Int) {
         val y = if (pane.previewing) 0 else top.measuredHeight
-        content.layout(0, y, width, y + content.measuredHeight)
+        val x = top.paddingLeft
+        content.layout(x, y, x + content.measuredWidth, y + content.measuredHeight)
         top.layout(0, 0, width, top.measuredHeight)
         bottom.layout(0, height - bottom.measuredHeight, width, height)
         draw(fraction)
@@ -286,6 +273,10 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
         return true
     }
 
+    fun toggle() {
+        if (active) exit() else enter()
+    }
+
     fun detach() {
         motion?.cancel()
         tracking = false
@@ -317,7 +308,7 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
                 interceptBack = false
                 edge = backEdge(event)
                 tracking = onPage(event)
-                tap = tracking && active && exitOnTap
+                tap = tracking && toggleOnTap
                 startX = event.x
                 startY = event.y
             }
@@ -345,6 +336,11 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
     }
 
     fun claimed() { tap = false }
+    fun captureSelection() {
+        tap = false
+        tracking = false
+        interceptBack = false
+    }
 
     fun afterTouch(event: MotionEvent) {
         if (event.actionMasked != MotionEvent.ACTION_UP) return
@@ -353,7 +349,7 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
             val inward = edge * (event.x - startX)
             if (inward >= pane.a.dp(56) && inward > 2 * abs(event.y - startY)) pane.a.back()
             else pane.a.updateReadingLayout()
-        } else if (tap) exit()
+        } else if (tap) toggle()
     }
 
     companion object {

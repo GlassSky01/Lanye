@@ -1,5 +1,6 @@
 package app.lanye.editor.ui
 
+import android.graphics.Canvas
 import android.graphics.Typeface
 import android.text.Spannable
 import android.text.SpannableStringBuilder
@@ -35,7 +36,6 @@ class Reader(
 ) : ScrollView(screen.a) {
     private val a get() = screen.a
     private val body = a.column()
-    private val pageStart = PageStart(body)
     private val syntax = a.library.syntax
     private val tables = mutableListOf<ScrollWindow>()
     private val copyButtons = mutableListOf<View>()
@@ -53,11 +53,14 @@ class Reader(
     private var header = 0
     private var footer = 0
     private var tools = true
+    private val selection = DocumentSelection(this, screen)
+    internal val visibleTop get() = if (tools) header.coerceAtMost(height) else 0
+    internal val visibleBottom get() = if (tools) (height - footer).coerceAtLeast(visibleTop) else height
 
     init {
         isFillViewport = true
         clipToPadding = false
-        body.pad(22, 12, 22, 70)
+        body.pad(22, READING_GAP_DP)
         addView(body, LayoutParams(fill, wrap))
         if (reading.note.isNotBlank()) {
             body.put(a.label(reading.note, 14, Paper.muted, lines = 0).apply {
@@ -74,7 +77,7 @@ class Reader(
                 else -> paragraph(b)
             }
             body.put(item, fill, if (b.style == "rule") 1 else wrap, top = when {
-                index == 0 -> 10
+                index == 0 -> 0
                 b.level > 0 -> 26
                 b.style == "list" -> 10
                 else -> 16
@@ -97,18 +100,17 @@ class Reader(
         if (header == head && footer == foot) return
         header = head
         footer = foot
-        pageStart.place(head)
+        body.pagePadding(head, foot)
     }
 
     fun showTools(show: Boolean) {
         tools = show
-        if (!show) pageStart.release(animated = true)
         copyButtons.forEach { it.visibility = if (show) VISIBLE else INVISIBLE }
         pinTracks()
     }
 
     private fun pinTracks() {
-        val edge = scrollY + height - body.top - if (tools) footer + body.translationY.toInt() else 0
+        val edge = scrollY + height - body.top - if (tools) footer else 0
         tables.forEach { it.pinBottom(edge) }
     }
 
@@ -120,7 +122,6 @@ class Reader(
     }
 
     fun restore(y: Int, point: ReadingPoint?) {
-        if (y > 0 || point != null) pageStart.release()
         initialY = maxOf(0, y)
         if (point == null || !illustrated || point.index !in 0 until body.childCount) return
         initialPoint = point
@@ -155,8 +156,23 @@ class Reader(
         }
         initialY = 0
         initialPoint = null
+        selection.layoutChanged()
         pinTracks()
         pictures.schedule()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        selection.handleTouch(ev) || super.dispatchTouchEvent(ev)
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        val handled = super.onInterceptTouchEvent(ev)
+        if (handled && ev.actionMasked == MotionEvent.ACTION_DOWN) screen.claimTouch()
+        return handled
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        selection.draw(canvas)
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
@@ -166,6 +182,7 @@ class Reader(
     }
 
     override fun onDetachedFromWindow() {
+        selection.clear()
         pictures.release()
         super.onDetachedFromWindow()
     }
@@ -179,7 +196,6 @@ class Reader(
 
     fun jump(raw: String): Boolean {
         if (raw.isEmpty() || raw.equals("top", true)) {
-            if (tools) pageStart.reset(header)
             smoothScrollTo(0, 0)
             return true
         }
@@ -192,7 +208,6 @@ class Reader(
     fun revealLine(source: CharSequence, offset: Int): Boolean {
         val text = plainText?.text as? Spannable ?: return false
         if (!TextUtils.equals(source, text)) return false
-        pageStart.release()
         val end = TextUtils.indexOf(text, '\n', offset).let { if (it < 0) text.length else it }
         text.removeSpan(lineMarker)
         if (end > offset) text.setSpan(lineMarker, offset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -202,8 +217,8 @@ class Reader(
     }
 
     private fun go(view: View) { post {
-        if (tools && view.top <= header) pageStart.reset(header) else pageStart.release()
-        smoothScrollTo(0, maxOf(0, view.top - a.dp(16) - if (tools) header else 0))
+        val y = if (view === body.getChildAt(0)) 0 else view.top - a.dp(16) - if (tools) header else 0
+        smoothScrollTo(0, maxOf(0, y))
     } }
 
     private fun paragraph(block: Block): View {
@@ -247,6 +262,7 @@ class Reader(
         value.setLinkTextColor(Paper.link)
         value.highlightColor = Paper.selection
         if (block.marks.any { it.type == "a" }) value.movementMethod = LinkMovementMethod.getInstance()
+        selection.add(value)
         if (block.style == "quote") {
             return a.row().apply {
                 put(View(a).apply { setBackgroundColor(Paper.quote) }, 4, fill)
@@ -262,6 +278,7 @@ class Reader(
                 typeface = Typeface.MONOSPACE
             }, 0, wrap, 1f, left = 14)
             val copy = a.icon(R.drawable.ic_copy, "复制代码", Paper.muted) { a.copyText(block.text) }
+            copy.reserveTap(screen)
             copy.pad(14)
             copyButtons.add(copy)
             put(copy, 48, 48)
@@ -300,6 +317,7 @@ class Reader(
             text = display
             pad(14, 0, 14, 15)
         }
+        selection.add(value)
         return a.column().apply {
             background = a.shape(Paper.shade, 7, Paper.line)
             put(header, fill)
@@ -316,7 +334,6 @@ class Reader(
         }
     }
 
-    @android.annotation.SuppressLint("ClickableViewAccessibility") // Keep the TextView click listener in control.
     private fun table(block: Block): View {
         val rows = block.table
         val columns = rows.maxOfOrNull { it.size }?.coerceAtMost(80) ?: 0
@@ -333,7 +350,7 @@ class Reader(
                 v.setBackgroundColor(color)
                 v.pad(10, 10)
                 if (text.isNotBlank()) {
-                    v.setOnTouchListener { _, _ -> screen.claimTouch(); false }
+                    v.reserveTap(screen)
                     val links = block.tableLinks[i to j]
                     fun details() = a.alert("单元格 " + Delimited.columnName(j) + (i + 1), text)
                     if (links.isNullOrEmpty()) v.setOnClickListener { details() }
@@ -344,6 +361,7 @@ class Reader(
                         v.setOnLongClickListener { details(); true }
                     }
                 }
+                selection.add(v, cell = true, separator = if (j == 0) '\n' else '\t')
                 line.put(v, wrap, fill, right = if (j < columns - 1) 1 else 0)
             }
             // Do not inflate a rectangular matrix of empty TextViews for sparse HTML tables.
