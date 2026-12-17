@@ -35,8 +35,8 @@ class Reader(
 ) : ScrollView(screen.a) {
     private val a get() = screen.a
     private val body = a.column()
+    private val pageStart = PageStart(body)
     private val syntax = a.library.syntax
-    private var notice: TextView? = null
     private val tables = mutableListOf<ScrollWindow>()
     private val copyButtons = mutableListOf<View>()
     private val pictures = DocumentImages(screen, this, follow, download)
@@ -50,6 +50,9 @@ class Reader(
     private val titles = mutableListOf<Pair<String, View>>()
     private val size get() = a.library.fontSize
     private val space get() = a.library.spacing
+    private var header = 0
+    private var footer = 0
+    private var tools = true
 
     init {
         isFillViewport = true
@@ -57,7 +60,7 @@ class Reader(
         body.pad(22, 12, 22, 70)
         addView(body, LayoutParams(fill, wrap))
         if (reading.note.isNotBlank()) {
-            notice = body.put(a.label(reading.note, 14, Paper.muted, lines = 0).apply {
+            body.put(a.label(reading.note, 14, Paper.muted, lines = 0).apply {
                 background = a.shape(Paper.shade, 5); pad(12, 10)
             }, fill, top = 8, bottom = 8)
         }
@@ -90,9 +93,23 @@ class Reader(
         }
     }
 
+    fun edges(head: Int, foot: Int) {
+        if (header == head && footer == foot) return
+        header = head
+        footer = foot
+        pageStart.place(head)
+    }
+
     fun showTools(show: Boolean) {
-        notice?.visibility = if (show) VISIBLE else GONE
+        tools = show
+        if (!show) pageStart.release(animated = true)
         copyButtons.forEach { it.visibility = if (show) VISIBLE else INVISIBLE }
+        pinTracks()
+    }
+
+    private fun pinTracks() {
+        val edge = scrollY + height - body.top - if (tools) footer + body.translationY.toInt() else 0
+        tables.forEach { it.pinBottom(edge) }
     }
 
     fun point(): ReadingPoint? {
@@ -103,6 +120,7 @@ class Reader(
     }
 
     fun restore(y: Int, point: ReadingPoint?) {
+        if (y > 0 || point != null) pageStart.release()
         initialY = maxOf(0, y)
         if (point == null || !illustrated || point.index !in 0 until body.childCount) return
         initialPoint = point
@@ -125,7 +143,7 @@ class Reader(
             line != null && source?.layout != null -> {
                 val layout = source.layout
                 val y = source.top + layout.getLineTop(layout.getLineForOffset(line))
-                scrollTo(0, maxOf(0, y - a.dp(16)))
+                scrollTo(0, maxOf(0, y - a.dp(16) - if (tools) header else 0))
                 pendingLine = null
             }
             point != null -> {
@@ -137,13 +155,13 @@ class Reader(
         }
         initialY = 0
         initialPoint = null
-        tables.forEach { it.pinBottom(scrollY + height - body.top) }
+        pinTracks()
         pictures.schedule()
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
-        tables.forEach { it.pinBottom(scrollY + height - body.top) }
+        pinTracks()
         pictures.schedule()
     }
 
@@ -160,7 +178,11 @@ class Reader(
     }
 
     fun jump(raw: String): Boolean {
-        if (raw.isEmpty() || raw.equals("top", true)) { smoothScrollTo(0, 0); return true }
+        if (raw.isEmpty() || raw.equals("top", true)) {
+            if (tools) pageStart.reset(header)
+            smoothScrollTo(0, 0)
+            return true
+        }
         val view = anchors[raw] ?: anchors[Links.slug(raw)] ?: return false
         go(view)
         return true
@@ -170,6 +192,7 @@ class Reader(
     fun revealLine(source: CharSequence, offset: Int): Boolean {
         val text = plainText?.text as? Spannable ?: return false
         if (!TextUtils.equals(source, text)) return false
+        pageStart.release()
         val end = TextUtils.indexOf(text, '\n', offset).let { if (it < 0) text.length else it }
         text.removeSpan(lineMarker)
         if (end > offset) text.setSpan(lineMarker, offset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -178,7 +201,10 @@ class Reader(
         return true
     }
 
-    private fun go(view: View) { post { smoothScrollTo(0, maxOf(0, view.top - a.dp(16))) } }
+    private fun go(view: View) { post {
+        if (tools && view.top <= header) pageStart.reset(header) else pageStart.release()
+        smoothScrollTo(0, maxOf(0, view.top - a.dp(16) - if (tools) header else 0))
+    } }
 
     private fun paragraph(block: Block): View {
         val heading = block.level > 0

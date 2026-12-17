@@ -62,7 +62,8 @@ class MainActivity : Activity() {
     val library get() = services.library
     val drafts get() = services.drafts
     private val stack = ArrayList<Place>()
-    private val readingBars by lazy { ReadingBars(window) }
+    private lateinit var readingBars: ReadingBars
+    val readingInsets get() = readingBars.safe
     private lateinit var container: FrameLayout
     lateinit var screen: Screen
         private set
@@ -81,13 +82,9 @@ class MainActivity : Activity() {
             window.statusBarColor = Color.TRANSPARENT
             @Suppress("DEPRECATION")
             window.navigationBarColor = Color.TRANSPARENT
-            container.setOnApplyWindowInsetsListener { view, insets ->
-                val space = insets.getInsets(WindowInsets.Type.systemBars() or
-                    WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
-                val side = maxOf(0, (resources.displayMetrics.widthPixels - dp(900)) / 2)
-                view.setPadding(space.left + side, space.top, space.right + side, space.bottom)
-                insets
-            }
+        }
+        readingBars = ReadingBars(window, container) {
+            if (::screen.isInitialized) (screen as? DocumentScreen)?.updateInsets()
         }
         setContentView(container)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -138,13 +135,26 @@ class MainActivity : Activity() {
     }
 
     fun back() {
-        // Back follows an article trail first. At the first article Back restores the controls.
-        val previousInReading = screen.where.immersive && stack.getOrNull(stack.lastIndex - 1)?.immersive == true
-        if (!previousInReading && screen.back()) return
+        if (screen.back()) return
         screen.leave {
             if (stack.size <= 1) finish()
-            else { stack.removeAt(stack.lastIndex); show() }
+            else {
+                val departed = stack.removeAt(stack.lastIndex)
+                // Returning from an edge-to-edge page should also hide the preceding document's
+                // controls when the user only started scrolling in the second document.
+                if (departed.immersive) stack.last().inheritReading()
+                show()
+            }
         }
+    }
+
+    private fun Place.inheritReading() {
+        val file = doc ?: return
+        if (file.folder || draft.isNotEmpty() || !(file.kind.editable ||
+            file.kind in listOf(Kind.PDF, Kind.IMAGE, Kind.OFFICE, Kind.BOOK))) return
+        if (preview == false) { pos = 0; point = null } // An editor cursor isn't a scroll offset.
+        preview = true
+        immersive = true
     }
 
     fun home() {
@@ -157,25 +167,23 @@ class MainActivity : Activity() {
 
     fun open(doc: Document, anchor: String = "", preview: Boolean? = null, draft: String = "") {
         screen.leave {
-            val inherit = screen.where.immersive && preview != false && draft.isEmpty() &&
-                (doc.kind.editable || doc.kind in listOf(Kind.PDF, Kind.IMAGE, Kind.OFFICE, Kind.BOOK))
+            val next = Place(doc = doc, preview = preview, anchor = anchor, draft = draft)
+            if (screen.where.immersive && preview != false) next.inheritReading()
             if (stack.size >= 32) stack.removeAt(1)
-            stack.add(Place(doc = doc, preview = if (inherit) true else preview, anchor = anchor,
-                draft = draft, immersive = inherit))
+            stack.add(next)
             show()
         }
     }
 
-    /** Keep a single system-bar owner while the old and new document views are exchanged. */
-    fun readingChanged(immersive: Boolean, endTrail: Boolean = false) {
+    /** A tap reveals this page's tools without rewriting the state of earlier documents. */
+    fun readingChanged(immersive: Boolean) {
         screen.where.immersive = immersive
-        if (!immersive && endTrail) {
-            for (i in stack.lastIndex - 1 downTo 0) {
-                if (!stack[i].immersive) break
-                stack[i].immersive = false
-            }
-        }
-        readingBars.setHidden(immersive)
+        updateReadingLayout()
+    }
+
+    fun updateReadingLayout() {
+        val edge = screen.where.immersive || (screen as? DocumentScreen)?.overlays == true
+        readingBars.update(edge, screen.where.immersive)
     }
 
     fun reload() { show() }
@@ -193,7 +201,7 @@ class MainActivity : Activity() {
             else -> DocumentScreen(this, where)
         }
         container.addView(screen, FrameLayout.LayoutParams(fill, fill))
-        readingBars.setHidden(where.immersive)
+        updateReadingLayout()
         screen.start()
     }
 
@@ -213,7 +221,7 @@ class MainActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_ESCAPE &&
-            (screen as? DocumentScreen)?.exitReading() == true) return true
+            screen.where.immersive) { back(); return true }
         if (event.action == KeyEvent.ACTION_DOWN && event.isCtrlPressed) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_O -> { chooseFile(); return true }

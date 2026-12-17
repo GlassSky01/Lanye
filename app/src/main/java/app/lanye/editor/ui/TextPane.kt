@@ -34,6 +34,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     private var discarded = false
     private var dirty = source.draft != null
     private var preview = where.immersive || (where.preview ?: doc.kind.previewFirst)
+    override val previewing get() = preview
     private var reader: Reader? = null
     private var grid: Grid? = null
     private var previewTask: Future<*>? = null
@@ -187,6 +188,8 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     private fun renderMode(sourceOffset: Int? = null, keepReading: Boolean = where.immersive) {
         if (!preview) exitReading()
         where.preview = preview
+        readingMode?.extraToolbar(null)
+        readingMode?.sync()
         previewTask?.cancel(true)
         rendered++
         val renderId = rendered
@@ -246,7 +249,8 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
                     val cell = previousCell
                     val view = Grid(s, result, cell.first, cell.second, ::cellChanged, ::follow)
                     grid = view
-                    view.readOnly(clearReading)
+                    readingMode?.extraToolbar(view.controls)
+                    view.readingChanged(clearReading)
                     stage.addView(view, FrameLayout.LayoutParams(fill, fill))
                     if (cell.first > 0 || cell.second > 0) view.focus(cell.first, cell.second)
                 }
@@ -284,9 +288,14 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     override fun readingChanged(clear: Boolean) {
-        grid?.readOnly(clear)
+        grid?.readingChanged(clear)
         reader?.showTools(!clear)
         if (!clear) adjustKeyboard()
+    }
+
+    override fun readingEdges(head: Int, foot: Int) {
+        reader?.edges(head, foot)
+        grid?.edges(head, foot)
     }
 
     private fun renderStrip() {
@@ -643,14 +652,13 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     override fun shortcut(key: KeyEvent): Boolean {
-        fun command(run: () -> Unit) { exitReading(); run() }
         when (key.keyCode) {
-            KeyEvent.KEYCODE_S -> command { save(key.isShiftPressed) }
-            KeyEvent.KEYCODE_Z -> command { move(key.isShiftPressed) }
-            KeyEvent.KEYCODE_Y -> command { move(true) }
-            KeyEvent.KEYCODE_F -> command { find() }
-            KeyEvent.KEYCODE_H -> command { find(true) }
-            KeyEvent.KEYCODE_G -> command { goLine() }
+            KeyEvent.KEYCODE_S -> save(key.isShiftPressed)
+            KeyEvent.KEYCODE_Z -> move(key.isShiftPressed)
+            KeyEvent.KEYCODE_Y -> move(true)
+            KeyEvent.KEYCODE_F -> find()
+            KeyEvent.KEYCODE_H -> find(true)
+            KeyEvent.KEYCODE_G -> goLine()
             else -> return false
         }
         return true

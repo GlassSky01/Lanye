@@ -16,6 +16,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import android.widget.ImageView
@@ -122,6 +123,46 @@ class DeviceChecks : Instrumentation() {
         failure?.let { throw it }
     }
 
+    /** Move past the platform drag threshold without a fling, or tap the noninteractive page margin. */
+    private fun pageGesture(activity: MainActivity, view: View, distance: Int = 0, duration: Long = 100L) {
+        val origin = IntArray(2)
+        view.getLocationInWindow(origin)
+        val x = origin[0] + activity.dp(6).toFloat()
+        val y = origin[1] + view.height * .62f
+        val down = SystemClock.uptimeMillis()
+        fun dispatch(action: Int, elapsed: Long, at: Float) {
+            val e = MotionEvent.obtain(down, down + elapsed, action, x, at, 0)
+            try { check(activity.dispatchTouchEvent(e)) } finally { e.recycle() }
+        }
+        dispatch(MotionEvent.ACTION_DOWN, 0, y)
+        if (distance == 0) dispatch(MotionEvent.ACTION_UP, duration, y)
+        else {
+            dispatch(MotionEvent.ACTION_MOVE, 18, y - distance / 3)
+            dispatch(MotionEvent.ACTION_MOVE, 52, y - distance)
+            dispatch(MotionEvent.ACTION_CANCEL, duration, y - distance)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun checkFloatingControls(activity: MainActivity, views: List<View>) {
+        val window = activity.window.decorView
+        val insets = requireNotNull(window.rootWindowInsets)
+        val (head, foot) = if (Build.VERSION.SDK_INT >= 30) {
+            val bars = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            bars.top to bars.bottom
+        } else maxOf(insets.stableInsetTop, insets.systemWindowInsetTop) to
+            maxOf(insets.stableInsetBottom, insets.systemWindowInsetBottom)
+        val pos = IntArray(2)
+        val back = views.first { it.contentDescription == "返回" && it.isShown }
+        val clear = views.first { it.contentDescription == "清屏阅读" && it.isShown }
+        back.getLocationInWindow(pos)
+        check(pos[1] >= head) { "Back button at ${pos[1]} overlaps the top inset of $head" }
+        clear.getLocationInWindow(pos)
+        check(pos[1] + clear.height <= window.height - foot) {
+            "Bottom controls end at ${pos[1] + clear.height}, system navigation starts at ${window.height - foot}"
+        }
+    }
+
     private fun samples() {
         val start = Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         val activity = startActivitySync(start) as MainActivity
@@ -145,6 +186,7 @@ class DeviceChecks : Instrumentation() {
         try {
             onUiThread { activity.open(Document.demo(Document.demos[0]), preview = true) }
             var originalHeight = 0
+            val pagePosition = IntArray(2)
             onScreen({ list -> list.any { it is Reader && it.height > 0 } }) { views ->
                 val title = views.filterIsInstance<TextView>().first { it.text.toString() == "你好，蓝页" }
                 check(title.currentTextColor == Paper.title)
@@ -154,20 +196,37 @@ class DeviceChecks : Instrumentation() {
                 report.appendLine("OK  Markdown heading, links and table")
                 val reader = views.filterIsInstance<Reader>().single()
                 originalHeight = reader.height
-                reader.scrollTo(0, 84)
-                views.first { it.contentDescription == "清屏阅读" && it.isShown }.performClick()
+                check(originalHeight == activity.window.decorView.height)
+                check(reader.paddingTop == 0 && reader.paddingBottom == 0)
+                reader.getLocationInWindow(pagePosition)
+                check(pagePosition[1] == 0)
+                checkFloatingControls(activity, views)
+                pageGesture(activity, reader, activity.dp(114))
+                check(activity.screen.where.immersive)
             }
-            onScreen({ views -> views.any { it is Reader && it.height > originalHeight } &&
+            onScreen({ views -> views.any { it is Reader && it.height == originalHeight } &&
                     views.none { it.isShown && it.contentDescription == "清屏阅读" } }) { views ->
                 check(views.none { it.isShown && it.contentDescription in listOf("保存", "清屏阅读", "返回") })
-                check(views.filterIsInstance<Reader>().single().scrollY == 84)
+                val reader = views.filterIsInstance<Reader>().single()
+                check(reader.scrollY > 0)
+                reader.scrollTo(0, 84)
+                val title = views.filterIsInstance<TextView>().first { it.text.toString() == "你好，蓝页" }
+                title.getLocationInWindow(pagePosition)
+                pageGesture(activity, reader, duration = android.view.ViewConfiguration.getLongPressTimeout() + 40L)
+                check(activity.screen.where.immersive)
+                pageGesture(activity, reader)
             }
             waitForIdleSync()
-            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            SystemClock.sleep(240)
             onScreen({ views -> views.any { it.isShown && it.contentDescription == "清屏阅读" } &&
                     views.any { it is Reader && it.height == originalHeight } }) { views ->
                 check(views.filterIsInstance<Reader>().single().scrollY == 84)
-                report.appendLine("OK  Neutral heading, clear reading hides chrome, Back restores position")
+                val pos = IntArray(2)
+                views.filterIsInstance<TextView>().first { it.text.toString() == "你好，蓝页" }.getLocationInWindow(pos)
+                check(pos.contentEquals(pagePosition))
+                checkFloatingControls(activity, views)
+                report.appendLine("OK  Only floating controls reserve the system bar area, including after a tap")
+                report.appendLine("OK  User drag hides chrome, long press stays immersive, tap overlays controls without shifting text")
             }
             readingLinks(activity, ::onScreen)
             responsiveReading(activity, ::onScreen)
@@ -191,9 +250,13 @@ class DeviceChecks : Instrumentation() {
             onUiThread {
                 activity.open(Document.demo(Document.demos[3]), "L4")
             }
-            onScreen({ views -> views.any { it is SourceEdit } }) { views ->
+            onScreen({ views -> views.any { it is SourceEdit && it.height > 0 } }) { views ->
                 val editor = views.filterIsInstance<SourceEdit>().single()
                 check(editor.lines.number(editor.selectionStart) == 4)
+                pageGesture(activity, editor, activity.dp(48))
+                check(!activity.screen.where.immersive && activity.screen.where.preview == false)
+                check(views.any { it.contentDescription == "保存" && it.isShown })
+                report.appendLine("OK  Dragging inside the source editor keeps its commands visible")
                 report.appendLine("OK  Local code line anchor")
                 val before = editor.text.toString()
                 editor.text.append("\n// Test")
@@ -208,9 +271,11 @@ class DeviceChecks : Instrumentation() {
             onScreen({ views -> views.any { it.contentDescription?.startsWith("C3 ") == true } }) { views ->
                 check(views.any { it.contentDescription?.startsWith("D5 ") == true && it.contentDescription.contains('\n') })
                 views.first { it.contentDescription == "清屏阅读" }.performClick()
-                check(views.none { it.isShown && it.contentDescription == "插入行或列" })
                 check(!views.first { it.contentDescription?.startsWith("C3 ") == true }.isClickable)
-                activity.back()
+            }
+            onScreen({ views -> views.none { it.isShown && it.contentDescription == "插入行或列" } }) { views ->
+                pageGesture(activity, views.filterIsInstance<Grid>().single())
+                check(!activity.screen.where.immersive)
                 check(views.first { it.contentDescription?.startsWith("C3 ") == true }.isClickable)
                 report.appendLine("OK  CSV with multiline value")
             }
@@ -323,14 +388,9 @@ class DeviceChecks : Instrumentation() {
             report.appendLine("OK  Malformed linked JSON stays readable as raw text")
         }
         sendKeyDownUpSync(KeyEvent.KEYCODE_ESCAPE)
-        waitFor({ views -> !activity.screen.where.immersive && views.any { it.contentDescription == "清屏阅读" && it.isShown } }) {
-            activity.back()
-        }
-        waitFor({ views -> activity.screen.where.doc?.name == demos[0] && views.any { it is Reader && it.height > 0 } }) { views ->
-            check(!activity.screen.where.immersive && !hidden(views))
+        reading(0) { views ->
             check(views.filterIsInstance<Reader>().single().scrollY == 84)
-            report.appendLine("OK  Back preserves clear reading and position across CSV and JSON, Esc ends the trail")
-            views.first { it.isShown && it.contentDescription == "清屏阅读" }.performClick()
+            report.appendLine("OK  Back and Escape navigate without revealing controls")
         }
         waitForIdleSync()
         SystemClock.sleep(240)
@@ -342,10 +402,55 @@ class DeviceChecks : Instrumentation() {
             reader.scrollBy(0, y[1] - reader.height / 2)
             tapLink(views, "CSV")
         }
-        reading(1) { activity.back() }
-        reading(0) { activity.back() }
-        waitFor({ views -> !activity.screen.where.immersive && views.any { it.contentDescription == "清屏阅读" && it.isShown } }) {
-            report.appendLine("OK  Markdown table link and Back keep the reading trail until its first document")
+        reading(1) { views ->
+            val first = views.first { it.contentDescription?.startsWith("A1 ") == true }
+            check(!first.isClickable && first.performLongClick())
+        }
+        dialogClick("编辑 A1", "取消")
+        reading(1) { views ->
+            check(activity.screen.where.immersive)
+            pageGesture(activity, views.filterIsInstance<Grid>().single())
+        }
+        waitFor({ views -> views.any { it.contentDescription == "插入行或列" && it.isShown } }) { views ->
+            check(!activity.screen.where.immersive)
+            views.first { it.contentDescription == "返回" && it.isShown }.performClick()
+        }
+        reading(0) {
+            report.appendLine("OK  First CSV cell is reachable in clear mode, showing CSV controls leaves the parent immersive")
+            activity.back()
+        }
+        waitFor({ views -> activity.screen.where.doc == null && views.any { it.isShown && it is TextView && it.text.toString() == "打开文件" } }) {
+            check(!activity.screen.where.immersive)
+            report.appendLine("OK  Back from first clear document goes directly home")
+            activity.open(Document.demo(demos[0]), preview = true)
+        }
+        waitFor({ views -> !activity.screen.where.immersive && views.any { it is Reader && it.height > 0 } }) {
+            activity.open(Document.demo(demos[2]), preview = true)
+        }
+        waitFor({ views -> activity.screen.where.doc?.name == demos[2] && views.any { it is Reader && it.height > 0 } }) { views ->
+            check(!activity.screen.where.immersive)
+            pageGesture(activity, views.filterIsInstance<Reader>().single(), activity.dp(70))
+        }
+        reading(2) { activity.back() }
+        reading(0) { views ->
+            check(hidden(views))
+            val reader = views.filterIsInstance<Reader>().single()
+            val first = views.filterIsInstance<TextView>().single { it.text.toString() == "你好，蓝页" }
+            val last = views.filterIsInstance<TextView>().single { it.text.contains("了解 Markdown 语法") }
+            val origin = IntArray(2)
+            reader.scrollTo(0, 0)
+            first.getLocationInWindow(origin)
+            check(origin[1] == activity.dp(12) + activity.dp(10))
+            reader.scrollTo(0, first.top)
+            first.getLocationInWindow(origin)
+            check(origin[1] == 0)
+            reader.scrollTo(0, reader.getChildAt(0).height)
+            last.getLocationInWindow(origin)
+            check(origin[1] + last.height + activity.dp(70) == reader.height)
+            reader.scrollTo(0, 0)
+            pageGesture(activity, reader)
+            report.appendLine("OK  Document padding scrolls away at both edges without a fixed window inset")
+            report.appendLine("OK  Back carries current clear mode into an earlier non-immersive document")
         }
         waitForIdleSync()
         SystemClock.sleep(220)
@@ -355,7 +460,7 @@ class DeviceChecks : Instrumentation() {
             repeat(2) {
                 button.performClick()
                 check(activity.screen.where.immersive)
-                activity.back()
+                pageGesture(activity, views.filterIsInstance<Reader>().single())
             }
         }
         waitForIdleSync()

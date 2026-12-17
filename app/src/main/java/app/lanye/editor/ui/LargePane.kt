@@ -10,6 +10,7 @@ import app.lanye.editor.data.friendly
 class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
     private val stack = arrayListOf<Long>()
     private val reading = a.label("", 16, Paper.text, lines = 0)
+    private var pageStart = PageStart(reading)
     private val scroll = a.scroll(reading)
     private val info = a.label("", 13, secondary, align = Gravity.CENTER)
     private val previous = a.icon(R.drawable.ic_prev, "上一段", blue) {
@@ -46,6 +47,11 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
         reading.setLineSpacing(a.dp(prefs.spacing.toFloat()), 1f)
     }
 
+    override fun readingEdges(head: Int, foot: Int) {
+        pageStart.place(head)
+    }
+    override fun readingChanged(clear: Boolean) { if (clear) pageStart.release(animated = true) }
+
     private fun drawPage() {
         val size = formatBytes(doc.size)
         detail.text = a.getString(R.string.pair, "分段只读", page.content.format.charset)
@@ -70,6 +76,7 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
             else if (forward) stack.add(page.start)
             else if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
             page = it
+            pageStart = PageStart(reading)
             drawPage()
         }
     }

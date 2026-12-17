@@ -20,26 +20,42 @@ class Grid(
     private val rowCount = 36
     private val colCount = 12
     private val body = a.column()
+    private var pageStart = PageStart(body)
     private val scroller = a.scroll(body).apply { isFillViewport = false }
     private val horizontal = ScrollWindow(screen, scroller, stretch = true)
     private val editableCells = mutableListOf<TextView>()
     private val linked = mutableSetOf<TextView>()
-    private var locked = false
+    private var immersive = false
+    private var footer = 0
+    val controls: LinearLayout
 
-    fun readOnly(clear: Boolean) {
-        locked = clear
-        getChildAt(0).visibility = if (clear) GONE else VISIBLE
+    private fun pinTrack() = horizontal.pinBottom(if (immersive) height else height - footer)
+
+    fun edges(head: Int, foot: Int) {
+        footer = foot
+        pageStart.place(head)
+        pinTrack()
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        pinTrack()
+    }
+
+    fun readingChanged(clear: Boolean) {
+        immersive = clear
+        if (clear) pageStart.release(animated = true)
+        pinTrack()
         editableCells.forEach(::configureCell)
     }
 
     private fun configureCell(view: TextView) {
         val link = view in linked
-        if (link) view.movementMethod = if (locked) LinkMovementMethod.getInstance() else null
-        view.isClickable = !locked || link
-        view.isFocusable = !locked || link
+        if (link) view.movementMethod = if (immersive) LinkMovementMethod.getInstance() else null
+        view.isClickable = !immersive || link
+        view.isFocusable = !immersive || link
     }
 
-    // Normal taps still edit the cell. In clear reading only the link ranges can open a target.
     private fun detectLinks(top: LinearLayout, candidates: List<Pair<TextView, String>>) {
         if (candidates.isEmpty()) return
         screen.work({
@@ -66,7 +82,7 @@ class Grid(
 
     init {
         orientation = VERTICAL
-        val head = a.row().apply {
+        controls = a.row().apply {
             pad(12, 0, 4, 0)
             setBackgroundColor(pale)
             put(status, 0, 48, 1f)
@@ -75,12 +91,13 @@ class Grid(
             put(next, 44, 48)
             put(a.icon(R.drawable.ic_add, "插入行或列", blue) { add() }, 48, 48)
         }
-        put(head, fill)
         put(horizontal, fill, 0, 1f)
         drawTable()
     }
 
     private fun drawTable() {
+        pageStart = PageStart(body)
+        if (immersive) pageStart.release()
         editableCells.clear()
         linked.clear()
         val candidates = mutableListOf<Pair<TextView, String>>()
@@ -117,7 +134,13 @@ class Grid(
                 val preview = if (value.length > 4096) value.take(4096) + "…" else value
                 val view = cell(preview, first = i == 0)
                 view.contentDescription = Delimited.columnName(j) + (i + 1) + " " + value.take(100)
-                view.tap(if (i == 0) Paper.subtle else white, 0) { if (!locked) edit(i, j) }
+                view.tap(if (i == 0) Paper.subtle else white, 0) { if (!immersive) edit(i, j) }
+                // A long press reaches cells that the floating controls would otherwise cover.
+                view.setOnLongClickListener {
+                    screen.claimTouch()
+                    edit(i, j)
+                    true
+                }
                 if (value.length <= 4096 && ('.' in value || "://" in value)) candidates.add(view to value)
                 editableCells.add(view)
                 configureCell(view)

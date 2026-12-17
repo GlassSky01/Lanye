@@ -23,6 +23,7 @@ class OfficePane(s: DocumentScreen) : Pane(s) {
     private fun render(reading: Reading) {
         val pos = reader?.scrollY ?: where.pos
         val point = reader?.point() ?: where.point.takeIf { reader == null }
+        resetArea()
         while (childCount > 2) removeViewAt(2)
         val display = Reader(s, reading) { link ->
             a.follow(doc, link) { anchor ->
@@ -43,5 +44,6 @@ class OfficePane(s: DocumentScreen) : Pane(s) {
     }
 
     override fun readingChanged(clear: Boolean) { reader?.showTools(!clear) }
+    override fun readingEdges(head: Int, foot: Int) { reader?.edges(head, foot) }
     override fun checkpoint() { reader?.let { where.pos = it.scrollY; where.point = it.point() } }
 }

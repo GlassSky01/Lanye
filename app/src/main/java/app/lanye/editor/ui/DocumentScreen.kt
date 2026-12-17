@@ -21,6 +21,8 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
         get() = requireNotNull(where.doc)
         set(value) { where.doc = value }
     private var pane: Pane? = null
+    val overlays get() = pane?.let { it.readingMode != null && it.previewing } == true
+    fun updateInsets() { pane?.readingMode?.insets() }
 
     override fun start() {
         put(navBar(doc.name), fill).visibility = if (where.immersive) GONE else VISIBLE
@@ -103,16 +105,8 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
         pane?.checkpoint()
         if (where.pos >= 0) library.position(doc, where.pos, where.preview, where.point)
     }
-    fun exitReading(): Boolean {
-        if (pane?.exitReading() == true) return true
-        if (!where.immersive) return false
-        // A file or its images may still be loading and not have a reading area yet.
-        a.readingChanged(false, endTrail = true)
-        pane?.showHeader() ?: getChildAt(0)?.let { it.visibility = VISIBLE }
-        return true
-    }
     fun claimTouch() { pane?.readingMode?.claimed() }
-    override fun back() = exitReading() || pane?.back() == true
+    override fun back() = pane?.back() == true
     override fun leave(next: () -> Unit) { pane?.leave(next) ?: next() }
     override fun shortcut(key: KeyEvent) = pane?.shortcut(key) ?: false
     override fun pause() { pane?.pause(); checkpoint() }
@@ -132,29 +126,57 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
     val files get() = a.files
     var readingMode: ReadingMode? = null
         private set
+    open val previewing get() = true
     protected val clearReading get() = readingMode?.active == true
     protected val readingAction = Action(R.drawable.ic_fullscreen, "清屏阅读") { enterReading() }
     protected fun readingArea(content: View, toolbar: Boolean = true, exitOnTap: Boolean = true) {
-        readingMode?.detach()
-        if (toolbar && readingMode == null) {
+        if (toolbar && bar.findViewWithTag<View>("reading") == null) {
             bar.addView(a.icon(readingAction.icon, readingAction.title, blue, readingAction.run).apply { tag = "reading" },
                 bar.childCount - 1, LayoutParams(a.dp(48), a.dp(48)))
         }
-        readingMode = ReadingMode(this, content, exitOnTap)
-        if (where.immersive) {
-            showHeader()
-            readingMode?.enter(inherited = true)
-        }
+        showHeader()
+        val mode = ReadingMode(this, content, exitOnTap)
+        readingMode = mode
+        mode.sync()
+        if (where.immersive) mode.enter(inherited = true)
+    }
+    protected fun resetArea() {
+        val mode = readingMode ?: return
+        mode.detach()
+        readingMode = null
+        removeAllViews()
+        mode.top.removeView(bar)
+        put(bar, fill)
+        divider()
     }
     protected open fun enterReading() { readingMode?.enter() }
     fun exitReading() = readingMode?.exit() == true
     open fun readingChanged(clear: Boolean) {}
+    open fun readingEdges(head: Int, foot: Int) {}
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val mode = readingMode ?: return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        mode.measure(w, h)
+        setMeasuredDimension(w, h)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val mode = readingMode ?: return super.onLayout(changed, l, t, r, b)
+        mode.layout(r - l, b - t)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        readingMode?.wheel(event)
+        return super.dispatchGenericMotionEvent(event)
+    }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         readingMode?.beforeTouch(event)
         val handled = super.dispatchTouchEvent(event)
         readingMode?.afterTouch(event)
-        return handled
+        return handled || (readingMode != null && previewing)
     }
     protected val title = a.label(doc.name, 17, ink, true).apply {
         setSingleLine()
@@ -185,7 +207,7 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
         }
     }
 
-    internal fun showHeader() {
+    private fun showHeader() {
         bar.visibility = VISIBLE
         getChildAt(1)?.visibility = VISIBLE
     }
@@ -206,13 +228,10 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
     protected open fun menu() { a.sheet(doc.name, commonActions()) }
 
     protected fun failure(reason: String) {
-        readingMode?.exit(userInitiated = false)
-        if (where.immersive) a.readingChanged(false)
+        resetArea()
+        a.readingChanged(false)
         showHeader()
-        if (readingMode != null) {
-            bar.findViewWithTag<View>("reading")?.let { bar.removeView(it) }
-            readingMode = null
-        }
+        bar.findViewWithTag<View>("reading")?.let { bar.removeView(it) }
         while (childCount > 2) removeViewAt(2)
         put(a.errorView(reason, if (doc.member.isEmpty()) "用其他应用打开" else "返回") {
             if (doc.member.isEmpty()) a.openWith(doc) else a.back()
