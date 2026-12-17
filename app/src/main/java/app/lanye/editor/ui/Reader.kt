@@ -1,9 +1,11 @@
 package app.lanye.editor.ui
 
 import android.graphics.Typeface
+import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.TextUtils
 import android.text.method.LinkMovementMethod
 import android.text.style.*
 import android.view.*
@@ -12,6 +14,19 @@ import app.lanye.editor.R
 import app.lanye.editor.core.*
 import app.lanye.editor.data.ReadingPoint
 import kotlin.math.min
+
+internal class DocumentLink(private val screen: DocumentScreen, private val href: String,
+                            private val follow: (String) -> Unit) : ClickableSpan() {
+    override fun updateDrawState(ds: TextPaint) {
+        ds.color = Paper.link
+        ds.isUnderlineText = true
+    }
+
+    override fun onClick(widget: View) {
+        screen.claimTouch()
+        follow(href)
+    }
+}
 
 class Reader(
     private val screen: DocumentScreen, val reading: Reading,
@@ -28,6 +43,9 @@ class Reader(
     private val illustrated = reading.blocks.any { it.image != null }
     private var initialPoint: ReadingPoint? = null
     private var initialY = 0
+    private var plainText: TextView? = null
+    private var pendingLine: Int? = null
+    private val lineMarker = BackgroundColorSpan(Paper.line)
     private val anchors = mutableMapOf<String, View>()
     private val titles = mutableListOf<Pair<String, View>>()
     private val size get() = a.library.fontSize
@@ -48,7 +66,7 @@ class Reader(
             val item = when (b.style) {
                 "rule" -> View(a).apply { setBackgroundColor(Paper.line) }
                 "image" -> pictures.add(requireNotNull(b.image))
-                "table" -> table(b.table)
+                "table" -> table(b)
                 "code" -> code(b)
                 else -> paragraph(b)
             }
@@ -101,7 +119,15 @@ class Reader(
         val top = first?.top ?: 0
         super.onLayout(changed, l, t, r, b)
         val point = initialPoint
+        val line = pendingLine
+        val source = plainText
         when {
+            line != null && source?.layout != null -> {
+                val layout = source.layout
+                val y = source.top + layout.getLineTop(layout.getLineForOffset(line))
+                scrollTo(0, maxOf(0, y - a.dp(16)))
+                pendingLine = null
+            }
             point != null -> {
                 val view = body.getChildAt(point.index)
                 scrollTo(0, (view.top + point.offset.coerceAtMost(view.height)).coerceAtLeast(0))
@@ -140,6 +166,18 @@ class Reader(
         return true
     }
 
+    /** A source-line link must use the raw text's offsets, including after soft wrapping. */
+    fun revealLine(source: CharSequence, offset: Int): Boolean {
+        val text = plainText?.text as? Spannable ?: return false
+        if (!TextUtils.equals(source, text)) return false
+        val end = TextUtils.indexOf(text, '\n', offset).let { if (it < 0) text.length else it }
+        text.removeSpan(lineMarker)
+        if (end > offset) text.setSpan(lineMarker, offset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        pendingLine = offset
+        requestLayout()
+        return true
+    }
+
     private fun go(view: View) { post { smoothScrollTo(0, maxOf(0, view.top - a.dp(16))) } }
 
     private fun paragraph(block: Block): View {
@@ -161,21 +199,17 @@ class Reader(
                     apply(ForegroundColorSpan(Paper.text))
                     apply(BackgroundColorSpan(Paper.shade))
                 }
-                "a" -> apply(object : ClickableSpan() {
-                    override fun updateDrawState(ds: TextPaint) { ds.color = Paper.link; ds.isUnderlineText = true }
-                    override fun onClick(widget: View) {
-                        screen.claimTouch()
-                        follow(m.link)
-                    }
-                })
             }
         }
+        // Links win over nested inline code and syntax colors.
+        addLinks(text, block.marks)
         val color = when {
             heading -> Paper.title
             block.style == "quote" -> Paper.muted
             else -> Paper.text
         }
         val value = a.label("", fontSize, color, heading, 0)
+        if (block.style == "plain") plainText = value
         if (block.style == "plain" && (screen.doc.kind == Kind.CODE || screen.doc.kind == Kind.JSON)) {
             value.typeface = Typeface.MONOSPACE
             value.textSize = maxOf(12, size - 1).toFloat()
@@ -247,8 +281,18 @@ class Reader(
         }
     }
 
+    private fun addLinks(text: Spannable, marks: List<Mark>) {
+        for (m in marks) {
+            val end = minOf(m.end, text.length)
+            if (m.type == "a" && m.start < end) {
+                text.setSpan(DocumentLink(screen, m.link, follow), m.start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+    }
+
     @android.annotation.SuppressLint("ClickableViewAccessibility") // Keep the TextView click listener in control.
-    private fun table(rows: List<List<String>>): View {
+    private fun table(block: Block): View {
+        val rows = block.table
         val columns = rows.maxOfOrNull { it.size }?.coerceAtMost(80) ?: 0
         if (columns == 0) return View(a)
         val lines = a.column().apply { setBackgroundColor(Paper.line); pad(1) }
@@ -264,7 +308,15 @@ class Reader(
                 v.pad(10, 10)
                 if (text.isNotBlank()) {
                     v.setOnTouchListener { _, _ -> screen.claimTouch(); false }
-                    v.setOnClickListener { a.alert("单元格 " + Delimited.columnName(j) + (i + 1), text) }
+                    val links = block.tableLinks[i to j]
+                    fun details() = a.alert("单元格 " + Delimited.columnName(j) + (i + 1), text)
+                    if (links.isNullOrEmpty()) v.setOnClickListener { details() }
+                    else {
+                        v.text = SpannableStringBuilder(text).apply { addLinks(this, links) }
+                        v.setLinkTextColor(Paper.link)
+                        v.movementMethod = LinkMovementMethod.getInstance()
+                        v.setOnLongClickListener { details(); true }
+                    }
                 }
                 line.put(v, wrap, fill, right = if (j < columns - 1) 1 else 0)
             }

@@ -310,12 +310,11 @@ object Office {
             val content = Markup.parse(html, Kind.HTML)
             val id = "chapter-$index"
             for ((i, b) in content.blocks.withIndex()) {
-                val marks = b.marks.map { mark ->
-                    if (mark.type != "a") mark else {
-                        val target = Links.classify(mark.link) as? LinkTarget.Local
-                        val dest = target?.let { Links.resolve(path.split('/').dropLast(1), it.path)?.joinToString("/") }
-                        if (dest != null && dest in chapters) mark.copy(link = "#chapter-" + chapters.indexOf(dest)) else mark
-                    }
+                fun chapterLink(mark: Mark): Mark {
+                    if (mark.type != "a") return mark
+                    val target = Links.classify(mark.link) as? LinkTarget.Local ?: return mark
+                    val dest = Links.resolve(path.split('/').dropLast(1), target.path)?.joinToString("/")
+                    return if (dest != null && dest in chapters) mark.copy(link = "#chapter-" + chapters.indexOf(dest)) else mark
                 }
                 val picture = b.image?.let { pic ->
                     val local = Links.classify(pic.source) as? LinkTarget.Local
@@ -325,7 +324,8 @@ object Office {
                         pic.copy(member = member?.takeIf { it in pkg.names }.orEmpty())
                     }
                 }
-                out.add(b.copy(id = if (i == 0) id else b.id, marks = marks, image = picture))
+                out.add(b.copy(id = if (i == 0) id else b.id, marks = b.marks.map(::chapterLink),
+                    tableLinks = b.tableLinks.mapValues { it.value.map(::chapterLink) }, image = picture))
             }
         }
     }

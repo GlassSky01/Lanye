@@ -7,6 +7,24 @@ import org.junit.Test
 import kotlin.random.Random
 
 class ReadingLayoutTest {
+    @Test fun tableLabelsAndPlainLinksKeepTheCorrectTargets() {
+        val md = """
+            | 文件 | 参考 |
+            | --- | --- |
+            | 查看 [下一篇](other.md#list) 和 [源码](demo.kt#L4) | https://example.org/page |
+            | ![图](images/a.png) | `archive.zip` |
+        """.trimIndent()
+        val page = Markup.parse(md, Kind.MARKDOWN)
+        val table = page.blocks.first()
+        assertEquals("查看 下一篇 和 源码", table.table[1][0])
+        val links = table.tableLinks.getValue(1 to 0)
+        assertEquals(listOf("下一篇", "源码"), links.map { table.table[1][0].substring(it.start, it.end) })
+        assertEquals(listOf("other.md#list", "demo.kt#L4", "https://example.org/page", "images/a.png"), page.links())
+        assertEquals("", table.table[2][0])
+        val html = Markup.parse("<table><tr><td><a href='#id'><b>详情</b></a></td></tr></table>", Kind.HTML)
+        assertEquals(listOf("#id"), html.links())
+    }
+
     private fun tokens(code: String, language: String, kind: Kind = Kind.CODE) =
         Highlight.scan(code, kind, language).map { code.substring(it.from, it.to) to it.tone }
 

@@ -4,10 +4,14 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.*
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.os.*
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -20,6 +24,7 @@ import app.lanye.editor.data.Document
 import app.lanye.editor.data.Draft
 import app.lanye.editor.data.ReadingPoint
 import app.lanye.editor.ui.Reader
+import app.lanye.editor.ui.ReadingMode
 import app.lanye.editor.ui.ScrollWindow
 import app.lanye.editor.ui.SyntaxToken
 import app.lanye.editor.ui.Grid
@@ -152,16 +157,19 @@ class DeviceChecks : Instrumentation() {
                 reader.scrollTo(0, 84)
                 views.first { it.contentDescription == "清屏阅读" && it.isShown }.performClick()
             }
-            onScreen({ views -> views.any { it is Reader && it.height > originalHeight } }) { views ->
+            onScreen({ views -> views.any { it is Reader && it.height > originalHeight } &&
+                    views.none { it.isShown && it.contentDescription == "清屏阅读" } }) { views ->
                 check(views.none { it.isShown && it.contentDescription in listOf("保存", "清屏阅读", "返回") })
                 check(views.filterIsInstance<Reader>().single().scrollY == 84)
             }
             waitForIdleSync()
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            onScreen({ views -> views.any { it.isShown && it.contentDescription == "清屏阅读" } }) { views ->
+            onScreen({ views -> views.any { it.isShown && it.contentDescription == "清屏阅读" } &&
+                    views.any { it is Reader && it.height == originalHeight } }) { views ->
                 check(views.filterIsInstance<Reader>().single().scrollY == 84)
                 report.appendLine("OK  Neutral heading, clear reading hides chrome, Back restores position")
             }
+            readingLinks(activity, ::onScreen)
             responsiveReading(activity, ::onScreen)
             illustrations(activity, ::onScreen)
             onUiThread { activity.open(Document.new("embedded.html"), preview = true) }
@@ -224,6 +232,141 @@ class DeviceChecks : Instrumentation() {
                 report.appendLine("OK  System back prompts for unsaved changes, cancel preserves edits, discard returns")
             }
         } finally { onUiThread { activity.finish() } }
+    }
+
+    private fun readingLinks(activity: MainActivity,
+                             waitFor: ((List<View>) -> Boolean, (List<View>) -> Unit) -> Unit) {
+        val demos = Document.demos
+        fun hidden(views: List<View>) = views.none {
+            it.isShown && it.contentDescription in listOf("保存", "清屏阅读", "返回", "复制代码", "插入行或列")
+        }
+        fun reading(index: Int, next: (List<View>) -> Unit = {}) {
+            waitFor({ views -> activity.screen.where.doc?.name == demos[index] && views.any {
+                (it is Reader || it is Grid) && it.isShown && it.height > 0
+            } && hidden(views) }) { views ->
+                val place = activity.screen.where
+                check(place.immersive && place.preview == true && Place.parse(place.json()).immersive)
+                check(views.none { it is SourceEdit })
+                next(views)
+            }
+        }
+        fun tapLink(views: List<View>, label: String) {
+            val view = views.filterIsInstance<TextView>().single { it.text.contains(label) && it.isShown }
+            val text = view.text as Spanned
+            val start = text.indexOf(label)
+            val link = text.getSpans(start, start + label.length, ClickableSpan::class.java).single()
+            val paint = TextPaint(view.paint)
+            link.updateDrawState(paint)
+            check(paint.color == Paper.link && paint.isUnderlineText && Color.blue(paint.color) > Color.red(paint.color))
+            val pos = IntArray(2)
+            view.getLocationInWindow(pos)
+            val line = view.layout.getLineForOffset(start)
+            val x = pos[0] + view.totalPaddingLeft + view.layout.getPrimaryHorizontal(start + 1)
+            val y = pos[1] + view.totalPaddingTop + (view.layout.getLineTop(line) + view.layout.getLineBottom(line)) / 2f
+            val t = SystemClock.uptimeMillis()
+            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(t, t + action * 20, action, x, y, 0)
+                try { check(activity.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            check(activity.screen.where.immersive)
+        }
+        check(ReadingMode.DURATION_MS == 100L)
+        waitFor({ views -> views.any { it.isShown && it.contentDescription == "清屏阅读" } }) { views ->
+            views.first { it.isShown && it.contentDescription == "清屏阅读" }.performClick()
+        }
+        waitForIdleSync()
+        SystemClock.sleep(240)
+        reading(0) {
+            check(!activity.screen.shortcut(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C)))
+            check(activity.screen.where.immersive)
+            tapLink(it, "示例代码")
+        }
+        reading(3) { views ->
+            val source = views.filterIsInstance<TextView>().single { it.text.contains("fun main()") }.text as Spanned
+            check(source.getSpans(0, source.length, BackgroundColorSpan::class.java).any {
+                source.subSequence(source.getSpanStart(it), source.getSpanEnd(it)).toString().trim() == "fun main() {"
+            })
+            report.appendLine("OK  Blue text link opens the anchored code line in clear reading")
+        }
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        reading(0) { views ->
+            check(views.filterIsInstance<Reader>().single().scrollY == 84)
+            tapLink(views, "阅读清单")
+        }
+        reading(1) { views ->
+            check(!views.first { it.contentDescription?.startsWith("C3 ") == true }.isClickable)
+            (activity.screen as DocumentScreen).replaceText(
+                TextSource(Decoded("文件\n示例代码.kt#L4", TextFormat()), null))
+        }
+        waitFor({ views -> views.any { it is TextView && it.text.toString() == "示例代码.kt#L4" &&
+            it.movementMethod is LinkMovementMethod && it.width > 0 } }) { tapLink(it, "示例代码.kt#L4") }
+        reading(3) { activity.back() }
+        reading(1) { activity.back() }
+        reading(0) {
+            activity.follow(Document.demo(demos[0]), "https://example.invalid/notes") { error("Wrong link type") }
+        }
+        dialogClick("example.invalid", "取消")
+        reading(0) { views ->
+            check(views.filterIsInstance<Reader>().single().scrollY == 84)
+            report.appendLine("OK  Clear CSV link opens code, two Back actions and external cancellation stay immersive")
+            tapLink(views, "配色方案")
+        }
+        reading(2)
+        onUiThread {
+            (activity.screen as DocumentScreen).replaceText(TextSource(Decoded("{oops", TextFormat()), null))
+        }
+        reading(2) { views ->
+            check(views.filterIsInstance<Reader>().single().reading.blocks.any { it.text == "{oops" })
+            report.appendLine("OK  Malformed linked JSON stays readable as raw text")
+        }
+        sendKeyDownUpSync(KeyEvent.KEYCODE_ESCAPE)
+        waitFor({ views -> !activity.screen.where.immersive && views.any { it.contentDescription == "清屏阅读" && it.isShown } }) {
+            activity.back()
+        }
+        waitFor({ views -> activity.screen.where.doc?.name == demos[0] && views.any { it is Reader && it.height > 0 } }) { views ->
+            check(!activity.screen.where.immersive && !hidden(views))
+            check(views.filterIsInstance<Reader>().single().scrollY == 84)
+            report.appendLine("OK  Back preserves clear reading and position across CSV and JSON, Esc ends the trail")
+            views.first { it.isShown && it.contentDescription == "清屏阅读" }.performClick()
+        }
+        waitForIdleSync()
+        SystemClock.sleep(240)
+        reading(0) { views ->
+            val cell = views.filterIsInstance<TextView>().single { it.text.toString() == "CSV" }
+            val y = IntArray(2)
+            cell.getLocationInWindow(y)
+            val reader = views.filterIsInstance<Reader>().single()
+            reader.scrollBy(0, y[1] - reader.height / 2)
+            tapLink(views, "CSV")
+        }
+        reading(1) { activity.back() }
+        reading(0) { activity.back() }
+        waitFor({ views -> !activity.screen.where.immersive && views.any { it.contentDescription == "清屏阅读" && it.isShown } }) {
+            report.appendLine("OK  Markdown table link and Back keep the reading trail until its first document")
+        }
+        waitForIdleSync()
+        SystemClock.sleep(220)
+        waitFor({ views -> views.any { it.contentDescription == "清屏阅读" && it.isShown } }) { views ->
+            // Reverse the animation before the first drawn frame.
+            val button = views.first { it.contentDescription == "清屏阅读" && it.isShown }
+            repeat(2) {
+                button.performClick()
+                check(activity.screen.where.immersive)
+                activity.back()
+            }
+        }
+        waitForIdleSync()
+        SystemClock.sleep(260)
+        waitFor({ views -> !activity.screen.where.immersive && views.any { it.contentDescription == "清屏阅读" && it.isShown } }) { views ->
+            for (label in listOf("返回", "清屏阅读", "保存")) {
+                var chrome = views.first { it.contentDescription == label && it.isShown }
+                while (chrome !== activity.screen) {
+                    check(chrome.alpha == 1f && chrome.translationY == 0f)
+                    chrome = chrome.parent as View
+                }
+            }
+            report.appendLine("OK  Rapid toggles restore both toolbars and reset their transforms")
+        }
     }
 
     private fun responsiveReading(activity: MainActivity,

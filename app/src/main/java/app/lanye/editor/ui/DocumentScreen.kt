@@ -23,7 +23,7 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
     private var pane: Pane? = null
 
     override fun start() {
-        put(navBar(doc.name), fill)
+        put(navBar(doc.name), fill).visibility = if (where.immersive) GONE else VISIBLE
         put(a.loading("正在打开文件"), fill, 0, 1f)
         val current = doc
         val draftId = where.draft
@@ -37,7 +37,8 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
             }
         }, { error(it) }) { source ->
             val last = library.lookup(current)
-            if (where.pos < 0 && where.anchor.isEmpty() && where.preview == null && draftId.isEmpty()) {
+            if (where.immersive) where.preview = true
+            else if (where.pos < 0 && where.anchor.isEmpty() && where.preview == null && draftId.isEmpty()) {
                 where.preview = last?.preview
             }
             val kind = (source as? Kind) ?: current.kind
@@ -51,6 +52,8 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
                 kind == Kind.PDF -> PdfPane(this)
                 else -> BinaryPane(this)
             }
+            if (where.immersive && (page is BinaryPane || page is MediaPane || page is ArchivePane))
+                a.readingChanged(false)
             if (where.pos < 0) {
                 val saved = last?.takeIf { where.preview == it.preview }
                 where.pos = saved?.position ?: 0
@@ -70,7 +73,7 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
     }
 
     fun replaceText(source: TextSource) {
-        exitReading()
+        pane?.readingMode?.detach()
         pane?.stop()
         removeAllViews()
         val page = TextPane(this, source)
@@ -90,6 +93,7 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
     }
 
     private fun error(e: Throwable) {
+        if (where.immersive) a.readingChanged(false)
         removeAllViews()
         put(navBar(doc.name), fill)
         put(a.errorView(e.friendly(), "重新选择文件") { a.chooseFile() }, fill, 0, 1f)
@@ -99,7 +103,14 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
         pane?.checkpoint()
         if (where.pos >= 0) library.position(doc, where.pos, where.preview, where.point)
     }
-    fun exitReading() = pane?.exitReading() == true
+    fun exitReading(): Boolean {
+        if (pane?.exitReading() == true) return true
+        if (!where.immersive) return false
+        // A file or its images may still be loading and not have a reading area yet.
+        a.readingChanged(false, endTrail = true)
+        pane?.showHeader() ?: getChildAt(0)?.let { it.visibility = VISIBLE }
+        return true
+    }
     fun claimTouch() { pane?.readingMode?.claimed() }
     override fun back() = exitReading() || pane?.back() == true
     override fun leave(next: () -> Unit) { pane?.leave(next) ?: next() }
@@ -107,7 +118,7 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
     override fun pause() { pane?.pause(); checkpoint() }
     override fun stop() {
         checkpoint()
-        exitReading()
+        pane?.readingMode?.detach()
         pane?.stop()
         super.stop()
     }
@@ -124,12 +135,16 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
     protected val clearReading get() = readingMode?.active == true
     protected val readingAction = Action(R.drawable.ic_fullscreen, "清屏阅读") { enterReading() }
     protected fun readingArea(content: View, toolbar: Boolean = true, exitOnTap: Boolean = true) {
-        exitReading()
+        readingMode?.detach()
         if (toolbar && readingMode == null) {
             bar.addView(a.icon(readingAction.icon, readingAction.title, blue, readingAction.run).apply { tag = "reading" },
                 bar.childCount - 1, LayoutParams(a.dp(48), a.dp(48)))
         }
         readingMode = ReadingMode(this, content, exitOnTap)
+        if (where.immersive) {
+            showHeader()
+            readingMode?.enter(inherited = true)
+        }
     }
     protected open fun enterReading() { readingMode?.enter() }
     fun exitReading() = readingMode?.exit() == true
@@ -164,6 +179,15 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
         bar.put(a.icon(R.drawable.ic_more, "更多操作") { menu() }, 48, 48)
         put(bar, fill)
         divider()
+        if (where.immersive) {
+            bar.visibility = GONE
+            getChildAt(1).visibility = GONE
+        }
+    }
+
+    internal fun showHeader() {
+        bar.visibility = VISIBLE
+        getChildAt(1)?.visibility = VISIBLE
     }
 
     protected fun commonActions(info: String = "") = buildList {
@@ -182,7 +206,9 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
     protected open fun menu() { a.sheet(doc.name, commonActions()) }
 
     protected fun failure(reason: String) {
-        exitReading()
+        readingMode?.exit(userInitiated = false)
+        if (where.immersive) a.readingChanged(false)
+        showHeader()
         if (readingMode != null) {
             bar.findViewWithTag<View>("reading")?.let { bar.removeView(it) }
             readingMode = null

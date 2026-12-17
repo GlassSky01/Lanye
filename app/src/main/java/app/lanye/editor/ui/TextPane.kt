@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.os.Build
 import android.os.SystemClock
 import android.text.*
+import android.text.style.ForegroundColorSpan
 import android.view.*
 import android.widget.*
 import app.lanye.editor.R
@@ -32,7 +33,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     private var saving = false
     private var discarded = false
     private var dirty = source.draft != null
-    private var preview = where.preview ?: doc.kind.previewFirst
+    private var preview = where.immersive || (where.preview ?: doc.kind.previewFirst)
     private var reader: Reader? = null
     private var grid: Grid? = null
     private var previewTask: Future<*>? = null
@@ -57,7 +58,6 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         put(search, fill)
         search.dismiss()
         put(stage, fill, 0, 1f)
-        readingArea(stage, toolbar = isTable)
         status.tap(pale, radius = 0) { goLine() }
         status.pad(16, 0)
         put(status, fill, 30)
@@ -80,6 +80,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             previousPoint = where.point
         } else edit.setSelection(pos.coerceAtMost(edit.length()))
         renderMode()
+        readingArea(stage, toolbar = isTable)
         if (!preview) {
             if (where.anchor.isNotEmpty()) { val jump = where.anchor; where.anchor = ""; jump(jump) }
             else if (pos > 0) edit.reveal(pos)
@@ -183,7 +184,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         }
     }
 
-    private fun renderMode() {
+    private fun renderMode(sourceOffset: Int? = null, keepReading: Boolean = where.immersive) {
         if (!preview) exitReading()
         where.preview = preview
         previewTask?.cancel(true)
@@ -217,10 +218,18 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         val syntax = prefs.syntax
         stage.addView(a.loading("正在排版"), FrameLayout.LayoutParams(fill, fill))
         previewTask = s.work({
-            if (type == Kind.TABLE) Delimited.parse(data, Delimited.detect(data, ext))
-            else {
-                val reading = if (type == Kind.JSON) Markup.plain(JsonTools.format(data)) else Markup.parse(data, type)
-                if (syntax) reading.highlighted(type, ext) else reading
+            fun styled(reading: Reading) = if (syntax) reading.highlighted(type, ext) else reading
+            try {
+                when {
+                    sourceOffset != null -> styled(Markup.plain(data))
+                    type == Kind.TABLE -> Delimited.parse(data, Delimited.detect(data, ext))
+                    type == Kind.JSON -> styled(Markup.plain(JsonTools.format(data)))
+                    else -> styled(Markup.parse(data, type))
+                }
+            } catch (error: Exception) {
+                if (!keepReading || (error !is JsonTools.Syntax && error !is UserError)) throw error
+                // A malformed linked JSON or CSV is still readable without opening an editor.
+                styled(Markup.plain(data).copy(note = "已按原文显示。" + error.friendly()))
             }
         }, { failure ->
             if (renderId == rendered) {
@@ -245,7 +254,8 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
                     val view = Reader(s, result, follow = ::follow)
                     reader = view
                     view.showTools(!clearReading)
-                    if (where.anchor.isEmpty()) view.restore(previousTop, previousPoint)
+                    if (sourceOffset != null) view.revealLine(data, sourceOffset)
+                    else if (where.anchor.isEmpty()) view.restore(previousTop, previousPoint)
                     stage.addView(view, FrameLayout.LayoutParams(fill, fill))
                 }
             }
@@ -268,7 +278,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     override fun enterReading() {
         if (!preview) {
             preview = true
-            renderMode()
+            renderMode(keepReading = true)
         }
         super.enterReading()
     }
@@ -406,9 +416,13 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         if (reader?.jump(raw) == true) return
         val line = Links.lineAnchor(raw)
         if (line != null) {
-            if (line <= edit.lines.count) goOffset(edit.lines.offset(line)) else a.toast("行号超出范围")
+            if (line > edit.lines.count) { a.toast("行号超出范围"); return }
+            val offset = edit.lines.offset(line)
+            if (!clearReading) goOffset(offset)
+            else if (reader?.revealLine(edit.text, offset) != true) renderMode(sourceOffset = offset)
             return
         }
+        if (clearReading) { a.toast("未找到文内位置"); return }
         if (raw.isBlank() || raw == "top") { goOffset(0); return }
         val target = sourceHeadings().firstOrNull { Links.slug(it.first) == Links.slug(raw) }
         if (target == null) a.toast("未找到文内位置") else goOffset(target.second)
@@ -419,7 +433,12 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         fun show(all: List<String>) {
             val values = all.distinct().take(300)
             if (values.isEmpty()) { a.toast("当前文档没有识别到链接"); return }
-            AlertDialog.Builder(a).setTitle("文中链接").setItems(values.map { it.take(160) }.toTypedArray()) { _, i ->
+            val labels = values.map { link ->
+                SpannableString(link.take(160)).apply {
+                    setSpan(ForegroundColorSpan(Paper.link), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+            AlertDialog.Builder(a).setTitle("文中链接").setItems(labels.toTypedArray()) { _, i ->
                 follow(values[i])
             }.setNegativeButton("取消", null).show()
         }
@@ -624,14 +643,14 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     override fun shortcut(key: KeyEvent): Boolean {
-        exitReading()
+        fun command(run: () -> Unit) { exitReading(); run() }
         when (key.keyCode) {
-            KeyEvent.KEYCODE_S -> save(key.isShiftPressed)
-            KeyEvent.KEYCODE_Z -> move(key.isShiftPressed)
-            KeyEvent.KEYCODE_Y -> move(true)
-            KeyEvent.KEYCODE_F -> find()
-            KeyEvent.KEYCODE_H -> find(true)
-            KeyEvent.KEYCODE_G -> goLine()
+            KeyEvent.KEYCODE_S -> command { save(key.isShiftPressed) }
+            KeyEvent.KEYCODE_Z -> command { move(key.isShiftPressed) }
+            KeyEvent.KEYCODE_Y -> command { move(true) }
+            KeyEvent.KEYCODE_F -> command { find() }
+            KeyEvent.KEYCODE_H -> command { find(true) }
+            KeyEvent.KEYCODE_G -> command { goLine() }
             else -> return false
         }
         return true

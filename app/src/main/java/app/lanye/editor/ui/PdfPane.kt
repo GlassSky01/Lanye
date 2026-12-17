@@ -60,7 +60,6 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
         frame.addView(image, FrameLayout.LayoutParams(fill, fill))
         frame.addView(state, FrameLayout.LayoutParams(fill, fill))
         put(frame, fill, 0, 1f)
-        readingArea(frame, exitOnTap = false)
         image.contentDescription = "PDF 页面，双指缩放，左右滑动翻页"
         image.swipe = { forward -> show(index + if (forward) 1 else -1) }
         image.tapped = ::clicked
@@ -78,6 +77,7 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
         tools.put(a.icon(R.drawable.ic_minus, "缩小") { image.scaleAt(.72f) }, 46, 48)
         tools.put(a.icon(R.drawable.ic_add, "放大") { image.scaleAt(1.4f) }, 46, 48)
         put(tools, fill, 60)
+        readingArea(frame, exitOnTap = false)
         bound = runCatching {
             a.bindService(Intent(a, PdfService::class.java), connection, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)

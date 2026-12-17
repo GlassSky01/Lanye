@@ -47,7 +47,7 @@ val violet = 0xFF624DBB.toInt()
 object Paper {
     val title = 0xFF242424.toInt()
     val text = 0xFF333333.toInt()
-    val link = 0xFF434343.toInt()
+    val link = 0xFF145BC1.toInt()
     val muted = 0xFF696969.toInt()
     val faint = 0xFF888888.toInt()
     val quote = 0xFFD3D3D3.toInt()

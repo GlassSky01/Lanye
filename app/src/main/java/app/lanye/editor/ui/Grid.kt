@@ -1,14 +1,18 @@
 package app.lanye.editor.ui
 
 import android.app.AlertDialog
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.method.LinkMovementMethod
 import android.view.Gravity
 import android.widget.*
 import app.lanye.editor.R
 import app.lanye.editor.core.Delimited
+import app.lanye.editor.core.Links
 
 /** Page rows and columns to bound the number of live Android views even for a wide CSV. */
 class Grid(
-    screen: DocumentScreen, val table: Delimited, var firstRow: Int, var firstCol: Int,
+    private val screen: DocumentScreen, val table: Delimited, var firstRow: Int, var firstCol: Int,
     private val changed: (String, Int, Int) -> Unit,
     private val follow: (String) -> Unit
 ) : LinearLayout(screen.a) {
@@ -19,9 +23,42 @@ class Grid(
     private val scroller = a.scroll(body).apply { isFillViewport = false }
     private val horizontal = ScrollWindow(screen, scroller, stretch = true)
     private val editableCells = mutableListOf<TextView>()
+    private val linked = mutableSetOf<TextView>()
+    private var locked = false
+
     fun readOnly(clear: Boolean) {
+        locked = clear
         getChildAt(0).visibility = if (clear) GONE else VISIBLE
-        editableCells.forEach { it.isClickable = !clear; it.isFocusable = !clear }
+        editableCells.forEach(::configureCell)
+    }
+
+    private fun configureCell(view: TextView) {
+        val link = view in linked
+        if (link) view.movementMethod = if (locked) LinkMovementMethod.getInstance() else null
+        view.isClickable = !locked || link
+        view.isFocusable = !locked || link
+    }
+
+    // Normal taps still edit the cell. In clear reading only the link ranges can open a target.
+    private fun detectLinks(top: LinearLayout, candidates: List<Pair<TextView, String>>) {
+        if (candidates.isEmpty()) return
+        screen.work({
+            candidates.mapNotNull { (view, value) ->
+                val ranges = Links.find(value, 16)
+                if (ranges.isEmpty()) null else Triple(view, value, ranges)
+            }
+        }, {}) { result ->
+            if (!isAttachedToWindow || body.getChildAt(0) !== top) return@work
+            for ((view, value, ranges) in result) {
+                linked.add(view)
+                view.setLinkTextColor(Paper.link)
+                view.text = SpannableString(value).apply {
+                    for (range in ranges) setSpan(DocumentLink(screen, range.href, follow), range.start,
+                        range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                configureCell(view)
+            }
+        }
     }
     private val status = a.label("", 13, deep, true)
     private val previous = a.icon(R.drawable.ic_prev, "上一组行", blue) { firstRow -= rowCount; drawTable() }
@@ -45,6 +82,8 @@ class Grid(
 
     private fun drawTable() {
         editableCells.clear()
+        linked.clear()
+        val candidates = mutableListOf<Pair<TextView, String>>()
         body.removeAllViews()
         firstRow = firstRow.coerceIn(0, table.rows.lastIndex) / rowCount * rowCount
         firstCol = firstCol.coerceIn(0, table.columns - 1) / colCount * colCount
@@ -78,14 +117,17 @@ class Grid(
                 val preview = if (value.length > 4096) value.take(4096) + "…" else value
                 val view = cell(preview, first = i == 0)
                 view.contentDescription = Delimited.columnName(j) + (i + 1) + " " + value.take(100)
-                view.tap(if (i == 0) Paper.subtle else white, 0) { edit(i, j) }
+                view.tap(if (i == 0) Paper.subtle else white, 0) { if (!locked) edit(i, j) }
+                if (value.length <= 4096 && ('.' in value || "://" in value)) candidates.add(view to value)
                 editableCells.add(view)
+                configureCell(view)
                 view.pad(10, 9)
                 row.put(view, wrap, fill, right = if (j < endCol - 1) 1 else 0)
             }
             body.put(row, fill, bottom = 1)
         }
         horizontal.columns = TableColumns(body, endCol - firstCol, numbered = true)
+        detectLinks(top, candidates)
         scroller.post { scroller.scrollTo(0, 0); horizontal.moveTo(0) }
     }
 
@@ -128,7 +170,7 @@ class Grid(
             .setPositiveButton("应用") { _, _ ->
                 if (value != field.text.toString()) changed(table.edit(i, j, field.text.toString()), i, j)
             }
-        val link = app.lanye.editor.core.Links.find(value.take(4096), 1).firstOrNull()
+        val link = Links.find(value.take(4096), 1).firstOrNull()
         if (link != null) dialog.setNeutralButton("打开链接") { _, _ -> follow(link.href) }
         dialog.show()
         field.showKeyboard()

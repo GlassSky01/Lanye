@@ -165,7 +165,6 @@ class ImagePane(s: DocumentScreen) : Pane(s) {
             image.scaled = { amount.text = a.getString(R.string.zoom, it) }
             image.display(draw)
             put(image, fill, 0, 1f)
-            readingArea(image, exitOnTap = false)
             image.tapped = { _, _ -> exitReading() }
             (draw as? Animatable)?.start()
             val actions = a.row(Gravity.CENTER)
@@ -176,6 +175,7 @@ class ImagePane(s: DocumentScreen) : Pane(s) {
             actions.gap(14)
             actions.put(a.icon(R.drawable.ic_rotate, "顺时针旋转") { image.rotate() }, 52, 48)
             put(actions, fill, 60)
+            readingArea(image, exitOnTap = false)
         }
     }
     override fun stop() { (image.drawable as? Animatable)?.stop(); image.setImageDrawable(null) }

@@ -29,7 +29,6 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
         reading.pad(22, 18, 22, 36)
         if (doc.kind != Kind.TEXT) reading.typeface = Typeface.MONOSPACE
         put(scroll, fill, 0, 1f)
-        readingArea(scroll)
         divider()
         val controls = a.row()
         controls.put(previous, 52, 52)
@@ -37,6 +36,7 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
         controls.put(next, 52, 52)
         info.tap { a.toast("大文件只读模式，每次最多载入 128 KB。") }
         put(controls, fill)
+        readingArea(scroll)
         style()
         drawPage()
     }

@@ -24,7 +24,8 @@ data class Block(
     val table: List<List<String>> = emptyList(),
     val image: Illustration? = null,
     val language: String = "",
-    val tokens: List<Highlight.Span> = emptyList()
+    val tokens: List<Highlight.Span> = emptyList(),
+    val tableLinks: Map<Pair<Int, Int>, List<Mark>> = emptyMap()
 )
 
 data class Reading(val blocks: List<Block>, val note: String = "") {
@@ -47,6 +48,7 @@ data class Reading(val blocks: List<Block>, val note: String = "") {
 
     fun links() = blocks.flatMap { b ->
         b.marks.filter { it.type == "a" }.map { it.link } +
+            b.tableLinks.values.flatMap { cell -> cell.map { it.link } } +
             listOfNotNull(b.image?.target, b.image?.source?.takeIf { b.image.member == null })
     }.filter { it.isNotBlank() && !it.startsWith("data:", true) }
 }
@@ -133,13 +135,22 @@ object Markup {
                 }
                 tag == "table" -> {
                     val table = mutableListOf<List<String>>()
+                    val links = mutableMapOf<Pair<Int, Int>, List<Mark>>()
                     for (tr in node.select("tr")) {
-                        val row = tr.children().filter { it.normalName() in setOf("td", "th") }.map { it.text() }
+                        val row = tr.children().filter { it.normalName() == "td" || it.normalName() == "th" }
                         cells += row.size
                         if (cells > 1400 || row.size > 64) { reduced = true; break }
-                        if (row.isNotEmpty()) table.add(row)
+                        if (row.isEmpty()) continue
+                        val values = row.mapIndexed { column, cell ->
+                            val value = inline(cell.childNodes(), "", "", 0, "", omitImages = true)
+                            val ranges = value.marks.filter { it.type == "a" }
+                            runs += ranges.size
+                            if (ranges.isNotEmpty()) links[table.size to column] = ranges
+                            value.text
+                        }
+                        table.add(values)
                     }
-                    if (table.isNotEmpty()) blocks.add(Block(table = table, style = "table", id = id))
+                    if (table.isNotEmpty()) blocks.add(Block(table = table, style = "table", id = id, tableLinks = links))
                     // Keep the text grid compact and show cell illustrations immediately below it.
                     for (pic in node.select("img")) {
                         if (pic.parents().any { it.normalName() in ignore || it.hasAttr("hidden") }) continue
@@ -212,7 +223,8 @@ object Markup {
             width = node.attr("width").removeSuffix("px").toIntOrNull()?.takeIf { it in 1..4096 })
     }
 
-    private fun inline(nodes: List<Node>, prefix: String, style: String, level: Int, id: String): Block {
+    private fun inline(nodes: List<Node>, prefix: String, style: String, level: Int, id: String,
+                       omitImages: Boolean = false): Block {
         val out = StringBuilder(prefix)
         val marks = ArrayList<Mark>()
         var name = id
@@ -231,6 +243,7 @@ object Markup {
             if (node.isBlock && out.isNotEmpty() && out.last() != '\n' && !out.endsWith("  ")) out.append('\n')
             val start = out.length
             if (tag == "img") {
+                if (omitImages) return
                 out.append('\uFFFC')
                 marks.add(Mark(start, out.length, "img", image = picture(node)))
             } else {

@@ -41,17 +41,18 @@ data class Place(
     var draft: String = "",
     var tab: Int = 0,
     var query: String = "",
-    var point: ReadingPoint? = null
+    var point: ReadingPoint? = null,
+    var immersive: Boolean = false
 ) {
     fun json() = JSONObject().put("doc", doc?.json()).put("pos", pos).put("preview", preview)
-        .put("point", point?.json())
+        .put("point", point?.json()).put("immersive", immersive)
         .put("anchor", anchor).put("draft", draft).put("tab", tab).put("q", query.take(128))
 
     companion object {
         fun parse(json: JSONObject) = Place(json.optJSONObject("doc")?.let(Document::parse),
             json.optInt("pos", -1), if (json.has("preview")) json.getBoolean("preview") else null,
             json.optString("anchor"), json.optString("draft"), json.optInt("tab"), json.optString("q"),
-            ReadingPoint.parse(json.optJSONArray("point")))
+            ReadingPoint.parse(json.optJSONArray("point")), json.optBoolean("immersive"))
     }
 }
 
@@ -61,6 +62,7 @@ class MainActivity : Activity() {
     val library get() = services.library
     val drafts get() = services.drafts
     private val stack = ArrayList<Place>()
+    private val readingBars by lazy { ReadingBars(window) }
     private lateinit var container: FrameLayout
     lateinit var screen: Screen
         private set
@@ -136,7 +138,9 @@ class MainActivity : Activity() {
     }
 
     fun back() {
-        if (screen.back()) return
+        // Back follows an article trail first. At the first article Back restores the controls.
+        val previousInReading = screen.where.immersive && stack.getOrNull(stack.lastIndex - 1)?.immersive == true
+        if (!previousInReading && screen.back()) return
         screen.leave {
             if (stack.size <= 1) finish()
             else { stack.removeAt(stack.lastIndex); show() }
@@ -153,10 +157,25 @@ class MainActivity : Activity() {
 
     fun open(doc: Document, anchor: String = "", preview: Boolean? = null, draft: String = "") {
         screen.leave {
+            val inherit = screen.where.immersive && preview != false && draft.isEmpty() &&
+                (doc.kind.editable || doc.kind in listOf(Kind.PDF, Kind.IMAGE, Kind.OFFICE, Kind.BOOK))
             if (stack.size >= 32) stack.removeAt(1)
-            stack.add(Place(doc = doc, preview = preview, anchor = anchor, draft = draft))
+            stack.add(Place(doc = doc, preview = if (inherit) true else preview, anchor = anchor,
+                draft = draft, immersive = inherit))
             show()
         }
+    }
+
+    /** Keep a single system-bar owner while the old and new document views are exchanged. */
+    fun readingChanged(immersive: Boolean, endTrail: Boolean = false) {
+        screen.where.immersive = immersive
+        if (!immersive && endTrail) {
+            for (i in stack.lastIndex - 1 downTo 0) {
+                if (!stack[i].immersive) break
+                stack[i].immersive = false
+            }
+        }
+        readingBars.setHidden(immersive)
     }
 
     fun reload() { show() }
@@ -174,7 +193,13 @@ class MainActivity : Activity() {
             else -> DocumentScreen(this, where)
         }
         container.addView(screen, FrameLayout.LayoutParams(fill, fill))
+        readingBars.setHidden(where.immersive)
         screen.start()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::screen.isInitialized && screen.where.immersive) readingBars.resume()
     }
 
     override fun onPause() {
