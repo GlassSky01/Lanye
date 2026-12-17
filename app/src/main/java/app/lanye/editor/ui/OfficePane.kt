@@ -13,7 +13,11 @@ class OfficePane(s: DocumentScreen) : Pane(s) {
         ))
         put(a.loading("正在提取正文"), fill, 0, 1f)
         val file = doc
-        s.work({ files.archive(file, Office::read) }, { failure(it.friendly()) }) { render(it) }
+        s.work({
+            val reading = files.archive(file, Office::read)
+            // The parsed book is reused when typography changes, including the highlight switch.
+            reading.highlighted(file.kind, file.name.ext())
+        }, { failure(it.friendly()) }) { render(it) }
     }
 
     private fun render(reading: Reading) {
@@ -26,6 +30,7 @@ class OfficePane(s: DocumentScreen) : Pane(s) {
             }
         }
         reader = display
+        display.showTools(!clearReading)
         if (where.anchor.isEmpty()) display.restore(pos, point)
         put(display, fill, 0, 1f)
         readingArea(display)
@@ -37,6 +42,6 @@ class OfficePane(s: DocumentScreen) : Pane(s) {
         }
     }
 
-    override fun readingChanged(clear: Boolean) { reader?.showNotice(!clear) }
+    override fun readingChanged(clear: Boolean) { reader?.showTools(!clear) }
     override fun checkpoint() { reader?.let { where.pos = it.scrollY; where.point = it.point() } }
 }

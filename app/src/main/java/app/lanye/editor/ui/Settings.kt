@@ -174,9 +174,9 @@ fun MainActivity.typography(onApply: () -> Unit) {
         preview.setLineSpacing(dp(it.toFloat()), 1f)
     }
     body.divider()
-    switchRow(body, "源码自动换行", "", library.wrap) { library.wrap = it }
+    switchRow(body, "源码自动换行", "阅读时，代码块始终自动换行。", library.wrap) { library.wrap = it }
     switchRow(body, "显示行号", "", library.numbers) { library.numbers = it }
-    switchRow(body, "语法高亮", "较大的文件会自动简化显示。", library.syntax) { library.syntax = it }
+    switchRow(body, "语法高亮", "同时用于编辑和阅读。长文件会简化高亮。", library.syntax) { library.syntax = it }
     AlertDialog.Builder(this).setTitle("阅读与编辑").setView(scroll(body)).setPositiveButton("完成", null)
         .setOnDismissListener { onApply() }.show()
 }

@@ -22,10 +22,29 @@ data class Block(
     val marks: List<Mark> = emptyList(),
     val id: String = "",
     val table: List<List<String>> = emptyList(),
-    val image: Illustration? = null
+    val image: Illustration? = null,
+    val language: String = "",
+    val tokens: List<Highlight.Span> = emptyList()
 )
 
 data class Reading(val blocks: List<Block>, val note: String = "") {
+    /** Called on the parser thread. All chapters and code fences share a single span budget. */
+    fun highlighted(kind: Kind, ext: String): Reading {
+        var remaining = Highlight.MAX_SPANS
+        var characters = TextCodec.COLOR_CHARS
+        return copy(blocks = blocks.map { block ->
+            val standalone = block.style == "plain" && (kind == Kind.CODE || kind == Kind.JSON)
+            if (remaining <= 0 || block.text.length > characters || !(standalone || block.style == "code")) block
+            else {
+                val spans = if (standalone) Highlight.scan(block.text, kind, ext, remaining)
+                    else Highlight.scan(block.text, Kind.CODE, block.language, remaining)
+                remaining -= spans.size
+                characters -= block.text.length
+                block.copy(tokens = spans)
+            }
+        })
+    }
+
     fun links() = blocks.flatMap { b ->
         b.marks.filter { it.type == "a" }.map { it.link } +
             listOfNotNull(b.image?.target, b.image?.source?.takeIf { b.image.member == null })
@@ -43,6 +62,7 @@ object Markup {
         "video", "audio", "input", "select", "button", "noscript", "svg", "canvas")
     private val containers = setOf("html", "body", "article", "main", "section", "div", "header",
         "footer", "aside", "nav", "figure", "summary", "details", "dl", "address")
+    private val nestedBlocks = setOf("pre", "table", "ul", "ol", "blockquote", "hr", "div", "figure")
     private val whitespace = Regex("[\\t\\n\\r ]+")
     private val headings = setOf("h1", "h2", "h3", "h4", "h5", "h6")
     private val inlineTags = setOf("a", "b", "strong", "i", "em", "s", "del", "u", "code", "kbd", "mark")
@@ -103,7 +123,14 @@ object Markup {
             val id = node.id().ifEmpty { node.attr("name") }.take(256)
             when {
                 tag == "hr" -> blocks.add(Block(style = "rule", id = id))
-                tag == "pre" -> blocks.add(Block(node.wholeText().trimEnd('\n'), style = "code", id = id))
+                tag == "pre" -> {
+                    val code = node.children().firstOrNull { it.normalName() == "code" }
+                    // CommonMark adds one terminating newline, even without a closing fence.
+                    val content = node.wholeText().let {
+                        if (kind == Kind.MARKDOWN && code != null) it.removeSuffix("\n") else it
+                    }
+                    blocks.add(Block(content, style = "code", id = id, language = language(code, node)))
+                }
                 tag == "table" -> {
                     val table = mutableListOf<List<String>>()
                     for (tr in node.select("tr")) {
@@ -127,18 +154,25 @@ object Markup {
                         if (child.normalName() == "li") visit(child, depth + 1, if (tag == "ol") (n++).toString() + ".  " else "•  ")
                     }
                 }
-                tag in containers -> {
+                tag in containers || tag == "li" || tag == "blockquote" -> {
+                    // A fenced block in a quote or list must keep its whitespace, language and order.
+                    val style = when (tag) {
+                        "li" -> "list"
+                        "blockquote" -> "quote"
+                        else -> ""
+                    }
                     val buffer = mutableListOf<Node>()
                     val first = blocks.size
                     fun flush() {
                         if (buffer.isEmpty()) return
-                        val block = inline(buffer, "", "", 0, "")
-                        addInline(block)
+                        val marker = if (first == blocks.size) prefix else ""
+                        val block = inline(buffer, marker, style, 0, "")
+                        if (marker.isEmpty() || block.text != marker.trimEnd()) addInline(block)
                         buffer.clear()
                     }
                     for (child in node.childNodes()) {
                         if (blocks.size > 1200 || runs > 12000) { reduced = true; break }
-                        if (child is Element && child.isBlock) {
+                        if (child is Element && child.isBlock && (style.isEmpty() || child.normalName() in nestedBlocks)) {
                             flush()
                             visit(child, depth + 1)
                         } else buffer.add(child)
@@ -149,15 +183,7 @@ object Markup {
                     }
                 }
                 else -> {
-                    val style = when (tag) {
-                        "blockquote" -> "quote"
-                        "li" -> "list"
-                        else -> ""
-                    }
-                    val block = inline(node.childNodes().filterNot { it is Element && it.normalName() in listOf("ol", "ul") },
-                        prefix, style, if (tag in headings) tag.last().digitToInt() else 0, id)
-                    addInline(block)
-                    node.children().filter { it.normalName() in listOf("ol", "ul") }.forEach { visit(it, depth + 1) }
+                    addInline(inline(node.childNodes(), prefix, "", if (tag in headings) tag.last().digitToInt() else 0, id))
                 }
             }
         }
@@ -165,6 +191,18 @@ object Markup {
         if (reduced || blocks.size > 1200 || runs > 12000)
             return Reading(plain(source).blocks, "文档结构较大，已切换到纯文本视图。")
         return Reading(blocks)
+    }
+
+    private val languageId = Regex("[a-z0-9][a-z0-9+#._-]{0,31}")
+    private fun language(code: Element?, pre: Element): String {
+        for (node in listOfNotNull(code, pre)) {
+            val label = node.classNames().firstOrNull {
+                it.startsWith("language-", true) || it.startsWith("lang-", true)
+            }?.substringAfter('-') ?: node.attr("data-language").ifBlank { node.attr("data-lang") }
+            val id = label.lowercase()
+            if (languageId.matches(id)) return id
+        }
+        return ""
     }
 
     private fun picture(node: Element): Illustration {

@@ -1,13 +1,14 @@
 package app.lanye.editor.ui
 
 import android.graphics.Typeface
-import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.LinkMovementMethod
 import android.text.style.*
 import android.view.*
 import android.widget.*
+import app.lanye.editor.R
 import app.lanye.editor.core.*
 import app.lanye.editor.data.ReadingPoint
 import kotlin.math.min
@@ -19,7 +20,10 @@ class Reader(
 ) : ScrollView(screen.a) {
     private val a get() = screen.a
     private val body = a.column()
+    private val syntax = a.library.syntax
     private var notice: TextView? = null
+    private val tables = mutableListOf<ScrollWindow>()
+    private val copyButtons = mutableListOf<View>()
     private val pictures = DocumentImages(screen, this, follow, download)
     private val illustrated = reading.blocks.any { it.image != null }
     private var initialPoint: ReadingPoint? = null
@@ -45,7 +49,7 @@ class Reader(
                 "rule" -> View(a).apply { setBackgroundColor(Paper.line) }
                 "image" -> pictures.add(requireNotNull(b.image))
                 "table" -> table(b.table)
-                "code" -> code(b.text)
+                "code" -> code(b)
                 else -> paragraph(b)
             }
             body.put(item, fill, if (b.style == "rule") 1 else wrap, top = when {
@@ -68,8 +72,9 @@ class Reader(
         }
     }
 
-    fun showNotice(show: Boolean) {
+    fun showTools(show: Boolean) {
         notice?.visibility = if (show) VISIBLE else GONE
+        copyButtons.forEach { it.visibility = if (show) VISIBLE else INVISIBLE }
     }
 
     fun point(): ReadingPoint? {
@@ -106,11 +111,13 @@ class Reader(
         }
         initialY = 0
         initialPoint = null
+        tables.forEach { it.pinBottom(scrollY + height - body.top) }
         pictures.schedule()
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
+        tables.forEach { it.pinBottom(scrollY + height - body.top) }
         pictures.schedule()
     }
 
@@ -138,7 +145,7 @@ class Reader(
     private fun paragraph(block: Block): View {
         val heading = block.level > 0
         val fontSize = size + when (block.level) { 1 -> 12; 2 -> 6; 3 -> 3; else -> 0 }
-        val text = SpannableString(block.text)
+        val text = SpannableStringBuilder(block.text).apply { if (syntax) applySyntax(block.tokens) }
         for (m in block.marks) {
             val end = m.end.coerceAtMost(text.length)
             if (m.start >= end) continue
@@ -189,49 +196,83 @@ class Reader(
         return value
     }
 
-    private fun code(code: String): View {
-        val value = a.label(code, maxOf(12, size - 2), Paper.text, lines = 0).apply {
+    private fun code(block: Block): View {
+        val header = a.row().apply {
+            put(a.label(block.language.ifEmpty { "代码" }, 13, Paper.muted).apply {
+                typeface = Typeface.MONOSPACE
+            }, 0, wrap, 1f, left = 14)
+            val copy = a.icon(R.drawable.ic_copy, "复制代码", Paper.muted) { a.copyText(block.text) }
+            copy.pad(14)
+            copyButtons.add(copy)
+            put(copy, 48, 48)
+        }
+        val value = a.label("", maxOf(12, size - 2), Paper.text, lines = 0).apply {
             typeface = Typeface.MONOSPACE
+            textDirection = TEXT_DIRECTION_LTR
+            simpleWrapping()
+            setHorizontallyScrolling(false)
+            isHorizontalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = false
             setTextIsSelectable(true)
             highlightColor = Paper.selection
-            setLineSpacing(a.dp(4f), 1f)
-            setHorizontallyScrolling(true)
-            pad(14)
+            setLineSpacing(a.dp(space.coerceIn(3, 8).toFloat()), 1f)
+            val display = SpannableStringBuilder(block.text)
+            if (syntax) display.applySyntax(block.tokens)
+            // Indent only visual continuation lines. Copy and selection keep the original characters.
+            val column = paint.measureText(" ")
+            var start = 0
+            var margins = 0
+            while (start < block.text.length && margins < 1000) {
+                val newline = block.text.indexOf('\n', start)
+                val end = if (newline == -1) block.text.length else newline + 1
+                if (end - start > 10) {
+                    var indent = 2
+                    var pos = start
+                    while (pos < end && indent < 6 && block.text[pos] in " \t") {
+                        indent += if (block.text[pos++] == '\t') 4 else 1
+                    }
+                    val inset = minOf((indent * column).toInt(), a.dp(52))
+                    display.setSpan(LeadingMarginSpan.Standard(0, inset), start, end, Spanned.SPAN_PARAGRAPH)
+                    margins++
+                }
+                start = end
+            }
+            text = display
+            pad(14, 0, 14, 15)
         }
-        return HorizontalScrollView(a).apply {
-            background = a.shape(Paper.shade, 5, Paper.line)
-            addView(value, LayoutParams(wrap, wrap))
+        return a.column().apply {
+            background = a.shape(Paper.shade, 7, Paper.line)
+            put(header, fill)
+            put(value, fill, wrap)
         }
     }
 
     @android.annotation.SuppressLint("ClickableViewAccessibility") // Keep the TextView click listener in control.
     private fun table(rows: List<List<String>>): View {
-        val lines = a.column().apply { setBackgroundColor(Paper.line) }
         val columns = rows.maxOfOrNull { it.size }?.coerceAtMost(80) ?: 0
-        val paint = TextPaint().apply { textSize = a.resources.displayMetrics.density * (size - 1) }
-        val widths = IntArray(columns) { col ->
-            val px = rows.maxOf { row -> paint.measureText(row.getOrNull(col).orEmpty().take(80)) }
-            (px / a.resources.displayMetrics.density + 32).toInt().coerceIn(72, 248)
-        }
+        if (columns == 0) return View(a)
+        val lines = a.column().apply { setBackgroundColor(Paper.line); pad(1) }
         rows.forEachIndexed { i, row ->
             val line = a.row()
-            for (j in 0 until columns) {
-                val text = row.getOrNull(j).orEmpty()
+            val color = if (i == 0) Paper.shade else if (i % 2 == 1) white else Paper.subtle
+            for (j in 0 until minOf(row.size, columns)) {
+                val text = row[j]
                 val v = a.label(text, (size - 2).coerceAtLeast(12), if (i == 0) Paper.title else Paper.text,
-                    i == 0, lines = 4)
-                v.setBackgroundColor(if (i == 0) Paper.shade else if (i % 2 == 1) white else Paper.subtle)
-                v.pad(12, 10)
+                    i == 0, lines = 0)
+                v.simpleWrapping()
+                v.setBackgroundColor(color)
+                v.pad(10, 10)
                 if (text.isNotBlank()) {
                     v.setOnTouchListener { _, _ -> screen.claimTouch(); false }
                     v.setOnClickListener { a.alert("单元格 " + Delimited.columnName(j) + (i + 1), text) }
                 }
-                line.put(v, widths[j], fill, right = if (j < columns - 1) 1 else 0)
+                line.put(v, wrap, fill, right = if (j < columns - 1) 1 else 0)
             }
+            // Do not inflate a rectangular matrix of empty TextViews for sparse HTML tables.
+            if (row.size < columns) line.put(View(a).apply { setBackgroundColor(color) }, 0, fill, 1f)
             lines.put(line, fill, bottom = if (i == rows.lastIndex) 0 else 1)
         }
-        return HorizontalScrollView(a).apply {
-            lines.pad(1)
-            addView(lines)
-        }
+        val sizing = TableColumns(lines, columns)
+        return ScrollWindow(screen, lines).also { it.columns = sizing; tables.add(it) }
     }
 }

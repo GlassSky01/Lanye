@@ -230,7 +230,12 @@ class BinaryPane(s: DocumentScreen) : Pane(s) {
                 setTextIsSelectable(true)
                 setHorizontallyScrolling(true)
             }
-            body.put(HorizontalScrollView(a).apply { addView(text) }, fill)
+            val window = body.put(ScrollWindow(s, text), fill)
+            val page = body.parent as ScrollView
+            page.setOnScrollChangeListener { _, _, y, _, _ -> window.pinBottom(y + page.height - body.top) }
+            page.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                window.pinBottom(page.scrollY + page.height - body.top)
+            }
         }
     }
 

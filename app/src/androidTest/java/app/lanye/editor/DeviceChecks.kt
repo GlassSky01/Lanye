@@ -6,7 +6,10 @@ import android.content.*
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.os.*
+import android.text.Spanned
+import android.text.TextPaint
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -17,6 +20,10 @@ import app.lanye.editor.data.Document
 import app.lanye.editor.data.Draft
 import app.lanye.editor.data.ReadingPoint
 import app.lanye.editor.ui.Reader
+import app.lanye.editor.ui.ScrollWindow
+import app.lanye.editor.ui.SyntaxToken
+import app.lanye.editor.ui.Grid
+import app.lanye.editor.ui.dp
 import app.lanye.editor.ui.SourceEdit
 import app.lanye.editor.ui.DocumentScreen
 import app.lanye.editor.ui.Paper
@@ -103,6 +110,13 @@ class DeviceChecks : Instrumentation() {
         }
     }
 
+    // Let the instrumentation report include a failed UI assertion and its earlier checks.
+    private fun onUiThread(block: () -> Unit) {
+        var failure: Throwable? = null
+        runOnMainSync { failure = runCatching(block).exceptionOrNull() }
+        failure?.let { throw it }
+    }
+
     private fun samples() {
         val start = Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         val activity = startActivitySync(start) as MainActivity
@@ -114,7 +128,7 @@ class DeviceChecks : Instrumentation() {
             val deadline = SystemClock.uptimeMillis() + 10000
             while (SystemClock.uptimeMillis() < deadline) {
                 var matched = false
-                runOnMainSync {
+                onUiThread {
                     val views = list(activity.screen).toList()
                     if (found(views)) { matched = true; next(views) }
                 }
@@ -124,7 +138,7 @@ class DeviceChecks : Instrumentation() {
             error("View did not appear")
         }
         try {
-            runOnMainSync { activity.open(Document.demo(Document.demos[0]), preview = true) }
+            onUiThread { activity.open(Document.demo(Document.demos[0]), preview = true) }
             var originalHeight = 0
             onScreen({ list -> list.any { it is Reader && it.height > 0 } }) { views ->
                 val title = views.filterIsInstance<TextView>().first { it.text.toString() == "你好，蓝页" }
@@ -148,8 +162,9 @@ class DeviceChecks : Instrumentation() {
                 check(views.filterIsInstance<Reader>().single().scrollY == 84)
                 report.appendLine("OK  Neutral heading, clear reading hides chrome, Back restores position")
             }
+            responsiveReading(activity, ::onScreen)
             illustrations(activity, ::onScreen)
-            runOnMainSync { activity.open(Document.new("embedded.html"), preview = true) }
+            onUiThread { activity.open(Document.new("embedded.html"), preview = true) }
             onScreen({ views -> views.any { it is Reader && it.isShown } }) {
                 val raw = "<h1>内嵌</h1><img alt='内嵌位图' src='data:image/png;base64," +
                     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" +
@@ -165,7 +180,7 @@ class DeviceChecks : Instrumentation() {
                 check(edit.length() > 225_000 && edit.text.endsWith("'>"))
                 report.appendLine("OK  Embedded bitmap and long HTML source open without hidden editor layout")
             }
-            runOnMainSync {
+            onUiThread {
                 activity.open(Document.demo(Document.demos[3]), "L4")
             }
             onScreen({ views -> views.any { it is SourceEdit } }) { views ->
@@ -192,7 +207,7 @@ class DeviceChecks : Instrumentation() {
                 report.appendLine("OK  CSV with multiline value")
             }
             externalLink(activity)
-            runOnMainSync { activity.open(Document.demo(Document.demos[3]), preview = false) }
+            onUiThread { activity.open(Document.demo(Document.demos[3]), preview = false) }
             onScreen({ views -> views.any { it is SourceEdit } }) { views ->
                 views.filterIsInstance<SourceEdit>().single().text.append("\n// Unsaved")
             }
@@ -208,7 +223,114 @@ class DeviceChecks : Instrumentation() {
             onScreen({ views -> views.any { it.contentDescription?.startsWith("C3 ") == true } }) {
                 report.appendLine("OK  System back prompts for unsaved changes, cancel preserves edits, discard returns")
             }
-        } finally { runOnMainSync { activity.finish() } }
+        } finally { onUiThread { activity.finish() } }
+    }
+
+    private fun responsiveReading(activity: MainActivity,
+                                  waitFor: ((List<View>) -> Boolean, (List<View>) -> Unit) -> Unit) {
+        val host = activity.screen as DocumentScreen
+        val source = "// 简体与 emoji 🪶\nfun read(pages: Int) = 22\n    val name = \"" + "ab09".repeat(4500) + "\""
+        val document = "~~~kotlin\n$source\n~~~\n\n|名|说明|\n|---|---|\n|甲|" + "长说明".repeat(40) + "|\n\n" +
+            "|书名|作者|记录|进度|日期|说明|标签|版本|\n" + "|---".repeat(8) + "|\n" +
+            ("|长文本示例".repeat(8) + "|\n").repeat(28)
+        val reading = Markup.parse(document, Kind.MARKDOWN).highlighted(Kind.MARKDOWN, "md")
+        val phone = activity.dp(320)
+        val large = activity.dp(1440)
+        lateinit var activeTable: ScrollWindow
+        lateinit var page: Reader
+        fun present(view: View) {
+            if (host.childCount > 1) host.removeViewAt(1)
+            host.getChildAt(0).visibility = View.GONE
+            host.addView(view, phone, -1)
+        }
+        fun resize(view: View, width: Int) {
+            view.layoutParams = view.layoutParams.apply { this.width = width }
+        }
+        fun drag(window: ScrollWindow) {
+            check(window.overflow)
+            val bar = window.getChildAt(1)
+            check(bar.isShown && bar.height > 0)
+            val t = SystemClock.uptimeMillis()
+            fun touch(action: Int, x: Float, delay: Long) {
+                val ev = MotionEvent.obtain(t, t + delay, action, x, bar.y + bar.height / 2f, 0)
+                try { check(window.dispatchTouchEvent(ev)) } finally { ev.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN, bar.width * .1f, 0)
+            touch(MotionEvent.ACTION_MOVE, bar.width * .8f, 60)
+            touch(MotionEvent.ACTION_UP, bar.width * .99f, 120)
+            check(window.offset > 0 && !window.getChildAt(0).canScrollHorizontally(1))
+            touch(MotionEvent.ACTION_DOWN, 1f, 230)
+            touch(MotionEvent.ACTION_UP, 1f, 290)
+            check(window.offset == 0)
+        }
+        onUiThread { present(Reader(host, reading) {}) }
+        waitFor({ views -> views.any { it.isShown && it is Reader && it.width == phone } }) { views ->
+            val code = views.filterIsInstance<TextView>().single { it.text.toString() == source }
+            val layout = requireNotNull(code.layout)
+            check(layout.lineCount > 8 && layout.getLineEnd(layout.lineCount - 1) == source.length)
+            check(layout.getPrimaryHorizontal(layout.getLineStart(layout.lineCount - 1)) > 0)
+            check(code.height >= layout.height && !code.canScrollHorizontally(1) && !code.canScrollVertically(1))
+            check((0 until layout.lineCount).none { layout.getEllipsisCount(it) > 0 })
+            check(code.isTextSelectable && code.parent !is android.widget.HorizontalScrollView)
+            val styles = (code.text as Spanned).getSpans(0, source.length, SyntaxToken::class.java)
+            val paints = styles.associate { it.tone to TextPaint().apply { it.updateDrawState(this) } }
+            check(paints.getValue(Highlight.Tone.KEYWORD).isFakeBoldText)
+            check(paints.getValue(Highlight.Tone.COMMENT).textSkewX < 0f)
+            check(paints.values.map { it.color }.distinct().size >= 6)
+            report.appendLine("OK  Wrapped long code retains all characters, selection and styled syntax")
+            val reader = views.filterIsInstance<Reader>().single { it.isShown }
+            val (small, wide) = views.filterIsInstance<ScrollWindow>().filter { it.isShown }
+            check(!small.overflow && small.getChildAt(1).height == 0 && !small.getChildAt(0).canScrollHorizontally(1))
+            val prose = views.filterIsInstance<TextView>().single { it.text.startsWith("长说明") }
+            check(prose.lineCount > 4 && prose.height >= prose.layout.height)
+            reader.scrollTo(0, wide.top)
+            val bar = wide.getChildAt(1)
+            check(wide.top - reader.scrollY + bar.y + bar.height <= reader.height + 1)
+            drag(wide)
+            activeTable = wide
+            page = reader
+        }
+        // Verify the landing point after Android has advanced its native fling animation.
+        for (right in listOf(true, false, true)) {
+            val frames = CountDownLatch(1)
+            onUiThread {
+                val bar = activeTable.getChildAt(1)
+                val t = SystemClock.uptimeMillis()
+                val x = if (right) bar.width - 1f else 1f
+                for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val ev = MotionEvent.obtain(t, t, action, x, bar.y + bar.height / 2f, 0)
+                    try { check(activeTable.dispatchTouchEvent(ev)) } finally { ev.recycle() }
+                }
+                bar.postOnAnimation { bar.postOnAnimation { frames.countDown() } }
+            }
+            check(frames.await(4, TimeUnit.SECONDS))
+            onUiThread {
+                check(if (right) activeTable.offset > 0 && !activeTable.getChildAt(0).canScrollHorizontally(1)
+                    else activeTable.offset == 0)
+            }
+        }
+        onUiThread { resize(page, large) }
+        waitFor({ views -> views.any { it.isShown && it is Reader && it.width == large } }) { views ->
+            check(views.filterIsInstance<ScrollWindow>().filter { it.isShown }.all {
+                !it.overflow && it.offset == 0 && !it.getChildAt(0).canScrollHorizontally(1)
+            })
+            report.appendLine("OK  Table wrapping, persistent track, thumb drag, tap and wide-screen reflow")
+            val cells = ("长行示例内容,".repeat(7) + "末尾\n").repeat(8)
+            present(Grid(host, Delimited.parse(cells, ','), 0, 0, { _, _, _ -> }, {}))
+        }
+        waitFor({ views -> views.any { it.isShown && it is Grid && it.width == phone } }) { views ->
+            val window = views.filterIsInstance<ScrollWindow>().single { it.isShown }
+            drag(window)
+            val grid = views.filterIsInstance<Grid>().single()
+            resize(grid, large)
+        }
+        waitFor({ views -> views.any { it.isShown && it is Grid && it.width == large } }) { views ->
+            val window = views.filterIsInstance<ScrollWindow>().single { it.isShown }
+            check(!window.overflow && window.offset == 0)
+            report.appendLine("OK  Editable CSV uses the same responsive widths and scrollbar")
+            host.removeViewAt(1)
+            host.getChildAt(0).visibility = View.VISIBLE
+        }
     }
 
     private fun illustrations(activity: MainActivity,
@@ -226,7 +348,7 @@ class DeviceChecks : Instrumentation() {
                 .body(png.toResponseBody("image/png".toMediaType())).build()
         }.build()
         val doc = Markup.parse("![试图](https://img.example.org/qa.png)\n\n![受限](http://example.org/a)", Kind.MARKDOWN)
-        fun open(automatic: Boolean, reading: Reading = doc, point: ReadingPoint? = null) = runOnMainSync {
+        fun open(automatic: Boolean, reading: Reading = doc, point: ReadingPoint? = null) = onUiThread {
             activity.library.remoteImages = automatic
             if (host.childCount > 1) host.removeViewAt(1)
             host.getChildAt(0).visibility = View.GONE
@@ -265,19 +387,19 @@ class DeviceChecks : Instrumentation() {
             }
             waitForIdleSync()
             var saved: ReadingPoint? = null
-            runOnMainSync { saved = (host.getChildAt(1) as Reader).point() }
+            onUiThread { saved = (host.getChildAt(1) as Reader).point() }
             val point = checkNotNull(saved)
             check(point.index == 2 && point.offset == 38)
             open(true, album, ReadingPoint.parse(point.json()))
             waitFor({ views -> views.any { it.isShown && it.contentDescription == "插图2，点按放大" } }) {}
             waitForIdleSync()
-            runOnMainSync {
+            onUiThread {
                 val restored = checkNotNull((host.getChildAt(1) as Reader).point())
                 check(restored.index == point.index && restored.offset == point.offset)
             }
             report.appendLine("OK  Illustrated article resumes at the same image and local offset")
         } finally {
-            runOnMainSync {
+            onUiThread {
                 if (host.childCount > 1) host.removeViewAt(1)
                 host.getChildAt(0).visibility = View.VISIBLE
                 activity.library.remoteImages = original
@@ -316,7 +438,7 @@ class DeviceChecks : Instrumentation() {
         }
         addMonitor(monitor)
         try {
-            runOnMainSync { activity.follow(Document.demo(Document.demos[0]), url) { error("Wrong link type") } }
+            onUiThread { activity.follow(Document.demo(Document.demos[0]), url) { error("Wrong link type") } }
             dialogClick("example.invalid", "继续") {
                 check(received.isEmpty()) { "The browser was launched before confirmation" }
             }

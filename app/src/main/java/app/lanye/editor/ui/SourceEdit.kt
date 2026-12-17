@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.*
 import android.os.Build
 import android.text.*
-import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -13,8 +12,6 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import app.lanye.editor.core.*
 import app.lanye.editor.data.Library
-
-private class Token(color: Int) : ForegroundColorSpan(color)
 
 /** Platform IME, selection, clipboard and accessibility, plus a pinned logical-line gutter. */
 @SuppressLint("AppCompatCustomView")
@@ -94,19 +91,8 @@ class SourceEdit(context: Context) : EditText(context) {
         val data = text
         beginBatchEdit()
         try {
-            data.getSpans(0, data.length, Token::class.java).forEach { data.removeSpan(it) }
-            for (t in tokens) {
-                val color = when (t.tone) {
-                    Highlight.Tone.KEYWORD -> 0xFF7848BC.toInt()
-                    Highlight.Tone.NUMBER -> 0xFFB13E19.toInt()
-                    Highlight.Tone.STRING -> 0xFF00745B.toInt()
-                    Highlight.Tone.COMMENT -> Paper.muted
-                    Highlight.Tone.NAME -> 0xFF8A4D26.toInt()
-                    Highlight.Tone.MARKUP -> Paper.title
-                    Highlight.Tone.TAG -> 0xFFBA3260.toInt()
-                }
-                if (t.to <= data.length) data.setSpan(Token(color), t.from, t.to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+            data.getSpans(0, data.length, SyntaxToken::class.java).forEach { data.removeSpan(it) }
+            data.applySyntax(tokens)
         } finally { endBatchEdit() }
     }
 

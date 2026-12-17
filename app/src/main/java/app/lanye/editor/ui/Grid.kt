@@ -3,21 +3,21 @@ package app.lanye.editor.ui
 import android.app.AlertDialog
 import android.view.Gravity
 import android.widget.*
-import app.lanye.editor.MainActivity
 import app.lanye.editor.R
 import app.lanye.editor.core.Delimited
 
 /** Page rows and columns to bound the number of live Android views even for a wide CSV. */
 class Grid(
-    private val a: MainActivity, val table: Delimited, var firstRow: Int, var firstCol: Int,
+    screen: DocumentScreen, val table: Delimited, var firstRow: Int, var firstCol: Int,
     private val changed: (String, Int, Int) -> Unit,
     private val follow: (String) -> Unit
-) : LinearLayout(a) {
+) : LinearLayout(screen.a) {
+    private val a = screen.a
     private val rowCount = 36
     private val colCount = 12
     private val body = a.column()
     private val scroller = a.scroll(body).apply { isFillViewport = false }
-    private val horizontal = HorizontalScrollView(a)
+    private val horizontal = ScrollWindow(screen, scroller, stretch = true)
     private val editableCells = mutableListOf<TextView>()
     fun readOnly(clear: Boolean) {
         getChildAt(0).visibility = if (clear) GONE else VISIBLE
@@ -39,7 +39,6 @@ class Grid(
             put(a.icon(R.drawable.ic_add, "插入行或列", blue) { add() }, 48, 48)
         }
         put(head, fill)
-        horizontal.addView(scroller, FrameLayout.LayoutParams(wrap, fill))
         put(horizontal, fill, 0, 1f)
         drawTable()
     }
@@ -55,40 +54,39 @@ class Grid(
         next.enabled(last < table.rows.size)
         status.text = a.getString(R.string.grid_status, firstRow + 1, last, table.rows.size, table.columns)
         status.contentDescription = status.text.toString() + "，跳转到单元格"
-        val width = IntArray(endCol - firstCol) { index ->
-            val longest = (firstRow until last).maxOfOrNull {
-                table.rows[it].getOrNull(firstCol + index)?.text.orEmpty().take(32).sumOf { ch -> if (ch.code > 255) 15L else 9L }
-            } ?: 80L
-            (longest.toInt() + 30).coerceIn(92, 202)
-        }
+        val size = maxOf(12, a.library.fontSize - 2)
         fun cell(value: String, header: Boolean = false, first: Boolean = false, align: Int = Gravity.CENTER_VERTICAL): TextView {
-            return a.label(value, if (header) 13 else 15, if (header || first) Paper.title else Paper.text, header || first,
-                if (header) 1 else 2, align).apply {
+            return a.label(value, if (header) maxOf(12, size - 2) else size, if (header || first) Paper.title else Paper.text, header || first,
+                if (header) 1 else 0, align).apply {
+                simpleWrapping()
+                minimumHeight = a.dp(if (header) 38 else 50)
                 setBackgroundColor(if (header) Paper.shade else if (first) Paper.subtle else white)
                 pad(if (header) 4 else 12, 6)
             }
         }
         val top = a.row()
-        top.put(cell("#", true, align = Gravity.CENTER), 44, 38, right = 1)
+        top.put(cell("#", true, align = Gravity.CENTER), wrap, fill, right = 1)
         for (j in firstCol until endCol) top.put(cell(Delimited.columnName(j), true, align = Gravity.CENTER),
-            width[j - firstCol], 38, right = 1)
+            wrap, fill, right = if (j < endCol - 1) 1 else 0)
         body.setBackgroundColor(Paper.line)
         body.put(top, fill, bottom = 1)
         for (i in firstRow until last) {
             val row = a.row()
-            row.put(cell((i + 1).toString(), true, align = Gravity.CENTER), 44, 56, right = 1)
+            row.put(cell((i + 1).toString(), true, align = Gravity.CENTER), wrap, fill, right = 1)
             for (j in firstCol until endCol) {
                 val value = table.rows[i].getOrNull(j)?.text.orEmpty()
-                val view = cell(value.take(300), first = i == 0)
+                val preview = if (value.length > 4096) value.take(4096) + "…" else value
+                val view = cell(preview, first = i == 0)
                 view.contentDescription = Delimited.columnName(j) + (i + 1) + " " + value.take(100)
                 view.tap(if (i == 0) Paper.subtle else white, 0) { edit(i, j) }
                 editableCells.add(view)
-                view.pad(12, 5)
-                row.put(view, width[j - firstCol], 56, right = 1)
+                view.pad(10, 9)
+                row.put(view, wrap, fill, right = if (j < endCol - 1) 1 else 0)
             }
             body.put(row, fill, bottom = 1)
         }
-        scroller.post { scroller.scrollTo(0, 0); horizontal.scrollTo(0, 0) }
+        horizontal.columns = TableColumns(body, endCol - firstCol, numbered = true)
+        scroller.post { scroller.scrollTo(0, 0); horizontal.moveTo(0) }
     }
 
     private fun goToCell() {
@@ -110,7 +108,7 @@ class Grid(
         post {
             val row = body.getChildAt(r - firstRow + 1) as? LinearLayout ?: return@post
             val cell = row.getChildAt(c - firstCol + 1) ?: return@post
-            horizontal.scrollTo(maxOf(0, cell.left - a.dp(46)), 0)
+            horizontal.moveTo(maxOf(0, cell.left - a.dp(46)))
             scroller.scrollTo(0, maxOf(0, row.top - a.dp(72)))
         }
     }

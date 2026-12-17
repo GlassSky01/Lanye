@@ -4,6 +4,11 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.PersistableBundle
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -54,6 +59,21 @@ object Paper {
 
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 fun Context.dp(value: Float): Float = value * resources.displayMetrics.density
+
+fun Activity.copyText(value: CharSequence) {
+    if (value.length > 150_000) {
+        alert("内容太长", "请选中需要的片段再复制，或另存为文件。")
+        return
+    }
+    val clip = ClipData.newPlainText("蓝页", value.toString())
+    if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply {
+        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+    }
+    runCatching { getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }
+        .onSuccess { if (Build.VERSION.SDK_INT < 33) toast("已复制文本") }
+        .onFailure { toast("无法复制，请选中较短的片段。") }
+}
+
 fun TextView.simpleWrapping() {
     if (android.os.Build.VERSION.SDK_INT >= 29) {
         breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE

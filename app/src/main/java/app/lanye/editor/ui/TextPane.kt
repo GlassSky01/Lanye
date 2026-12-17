@@ -214,12 +214,13 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         val data = edit.text.toString()
         val type = kind
         val ext = doc.name.ext()
+        val syntax = prefs.syntax
         stage.addView(a.loading("正在排版"), FrameLayout.LayoutParams(fill, fill))
         previewTask = s.work({
-            when (type) {
-                Kind.TABLE -> Delimited.parse(data, Delimited.detect(data, ext))
-                Kind.JSON -> Markup.plain(JsonTools.format(data))
-                else -> Markup.parse(data, type)
+            if (type == Kind.TABLE) Delimited.parse(data, Delimited.detect(data, ext))
+            else {
+                val reading = if (type == Kind.JSON) Markup.plain(JsonTools.format(data)) else Markup.parse(data, type)
+                if (syntax) reading.highlighted(type, ext) else reading
             }
         }, { failure ->
             if (renderId == rendered) {
@@ -234,7 +235,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             when (result) {
                 is Delimited -> {
                     val cell = previousCell
-                    val view = Grid(a, result, cell.first, cell.second, ::cellChanged, ::follow)
+                    val view = Grid(s, result, cell.first, cell.second, ::cellChanged, ::follow)
                     grid = view
                     view.readOnly(clearReading)
                     stage.addView(view, FrameLayout.LayoutParams(fill, fill))
@@ -243,7 +244,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
                 is Reading -> {
                     val view = Reader(s, result, follow = ::follow)
                     reader = view
-                    view.showNotice(!clearReading)
+                    view.showTools(!clearReading)
                     if (where.anchor.isEmpty()) view.restore(previousTop, previousPoint)
                     stage.addView(view, FrameLayout.LayoutParams(fill, fill))
                 }
@@ -274,7 +275,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
 
     override fun readingChanged(clear: Boolean) {
         grid?.readOnly(clear)
-        reader?.showNotice(!clear)
+        reader?.showTools(!clear)
         if (!clear) adjustKeyboard()
     }
 
@@ -471,16 +472,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             add(Action(R.drawable.ic_save, "另存为", "在系统文件选择器中选择名称和位置") { save(true) })
             add(Action(R.drawable.ic_search_replace, "查找与替换") { find(true) })
             add(Action(R.drawable.ic_copy, "复制全部文本", "复制当前源码到系统剪贴板") {
-                if (edit.length() > 150_000) a.alert("内容太长", "请选中需要的片段再复制，或另存为文件。")
-                else {
-                    val clip = android.content.ClipData.newPlainText("蓝页", edit.text.toString())
-                    if (Build.VERSION.SDK_INT >= 33) clip.description.extras = android.os.PersistableBundle().apply {
-                        putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
-                    }
-                    runCatching { a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip) }
-                        .onSuccess { if (Build.VERSION.SDK_INT < 33) a.toast("已复制文本") }
-                        .onFailure { a.toast("无法复制，请选中较短的片段。") }
-                }
+                a.copyText(edit.text)
             })
             if (kind == Kind.JSON) add(Action(R.drawable.ic_format, "JSON 工具") { jsonTools() })
             if (isTable && preview) add(Action(R.drawable.ic_table, "表格操作") { grid?.options() })
