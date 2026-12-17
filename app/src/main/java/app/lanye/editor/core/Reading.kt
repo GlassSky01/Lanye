@@ -9,7 +9,11 @@ import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 
-data class Mark(val start: Int, val end: Int, val type: String, val link: String = "")
+data class Illustration(val source: String, val alt: String = "", val target: String = "",
+                        val member: String? = null, val width: Int? = null)
+
+data class Mark(val start: Int, val end: Int, val type: String, val link: String = "",
+                val image: Illustration? = null)
 
 data class Block(
     val text: String = "",
@@ -17,17 +21,23 @@ data class Block(
     val style: String = "",
     val marks: List<Mark> = emptyList(),
     val id: String = "",
-    val table: List<List<String>> = emptyList()
+    val table: List<List<String>> = emptyList(),
+    val image: Illustration? = null
 )
 
-data class Reading(val blocks: List<Block>, val note: String = "")
+data class Reading(val blocks: List<Block>, val note: String = "") {
+    fun links() = blocks.flatMap { b ->
+        b.marks.filter { it.type == "a" }.map { it.link } +
+            listOfNotNull(b.image?.target, b.image?.source?.takeIf { b.image.member == null })
+    }.filter { it.isNotBlank() && !it.startsWith("data:", true) }
+}
 
-/** Parse to a small allowlist of native text styles. No web view, remote resources or scripts. */
+/** Pure parser. HTML (including Markdown's raw tags) is only ever read as a tree of inert nodes. */
 object Markup {
     private val extensions = listOf(TablesExtension.create(), StrikethroughExtension.create())
     private val parser = Parser.builder().extensions(extensions).maxOpenBlockParsers(64)
         .maxInlineNesting(64).build()
-    private val renderer = HtmlRenderer.builder().extensions(extensions).escapeHtml(true)
+    private val renderer = HtmlRenderer.builder().extensions(extensions)
         .softbreak("<br>\n").build()
     private val ignore = setOf("script", "style", "template", "head", "iframe", "object", "embed",
         "video", "audio", "input", "select", "button", "noscript", "svg", "canvas")
@@ -46,6 +56,45 @@ object Markup {
         var cells = 0
         var reduced = false
         var runs = 0
+        var images = 0
+
+        // Images take their own row. Clip and rebase text spans on both sides of each image.
+        fun addInline(block: Block) {
+            runs += block.marks.size
+            val pictures = block.marks.filter { it.image != null }
+            if (pictures.isEmpty()) {
+                if (block.text.isNotBlank() || block.id.isNotEmpty()) blocks.add(block)
+                return
+            }
+            images += pictures.size
+            if (images > 200 || runs > 12000) { reduced = true; return }
+            var id = block.id
+            var start = 0
+            fun textTo(end: Int) {
+                if (start >= end) return
+                val part = block.text.substring(start, end)
+                if (part.isBlank()) return
+                val first = start + part.indexOfFirst { !it.isWhitespace() }
+                val last = start + part.indexOfLast { !it.isWhitespace() } + 1
+                val spans = block.marks.mapNotNull { mark ->
+                    if (mark.image != null || mark.end <= first || mark.start >= last) null
+                    else mark.copy(start = maxOf(first, mark.start) - first, end = minOf(last, mark.end) - first)
+                }
+                blocks.add(block.copy(text = block.text.substring(first, last), marks = spans, id = id))
+                id = ""
+            }
+            for (mark in pictures) {
+                textTo(mark.start)
+                val outer = block.marks.firstOrNull {
+                    it.type == "a" && it.start <= mark.start && it.end >= mark.end
+                }
+                val picture = requireNotNull(mark.image).copy(target = outer?.link.orEmpty())
+                blocks.add(Block(style = "image", id = id, image = picture))
+                id = ""
+                start = mark.end
+            }
+            textTo(block.text.length)
+        }
 
         fun visit(node: Element, depth: Int, prefix: String = "") {
             if (depth > 48 || blocks.size >= 1200 || runs > 12000) { reduced = true; return }
@@ -64,6 +113,13 @@ object Markup {
                         if (row.isNotEmpty()) table.add(row)
                     }
                     if (table.isNotEmpty()) blocks.add(Block(table = table, style = "table", id = id))
+                    // Keep the text grid compact and show cell illustrations immediately below it.
+                    for (pic in node.select("img")) {
+                        if (pic.parents().any { it.normalName() in ignore || it.hasAttr("hidden") }) continue
+                        if (++images > 200) { reduced = true; break }
+                        val target = pic.closest("a[href]")?.attr("href").orEmpty()
+                        blocks.add(Block(style = "image", image = picture(pic).copy(target = target)))
+                    }
                 }
                 tag == "ol" || tag == "ul" -> {
                     var n = node.attr("start").toIntOrNull() ?: 1
@@ -77,10 +133,7 @@ object Markup {
                     fun flush() {
                         if (buffer.isEmpty()) return
                         val block = inline(buffer, "", "", 0, "")
-                        if (block.text.isNotBlank()) {
-                            runs += block.marks.size
-                            blocks.add(block)
-                        }
+                        addInline(block)
                         buffer.clear()
                     }
                     for (child in node.childNodes()) {
@@ -103,15 +156,22 @@ object Markup {
                     }
                     val block = inline(node.childNodes().filterNot { it is Element && it.normalName() in listOf("ol", "ul") },
                         prefix, style, if (tag in headings) tag.last().digitToInt() else 0, id)
-                    runs += block.marks.size
-                    if (block.text.isNotBlank() || id.isNotEmpty()) blocks.add(block)
+                    addInline(block)
                     node.children().filter { it.normalName() in listOf("ol", "ul") }.forEach { visit(it, depth + 1) }
                 }
             }
         }
         visit(root, 0)
-        if (reduced) return Reading(plain(source).blocks, "文档结构较大，已切换到纯文本视图。")
+        if (reduced || blocks.size > 1200 || runs > 12000)
+            return Reading(plain(source).blocks, "文档结构较大，已切换到纯文本视图。")
         return Reading(blocks)
+    }
+
+    private fun picture(node: Element): Illustration {
+        val src = node.attr("src").ifBlank { node.attr("data-src") }.trim()
+        val normalized = if (src.startsWith("//")) "https:$src" else src
+        return Illustration(normalized, node.attr("alt").ifBlank { node.attr("title") }.take(240),
+            width = node.attr("width").removeSuffix("px").toIntOrNull()?.takeIf { it in 1..4096 })
     }
 
     private fun inline(nodes: List<Node>, prefix: String, style: String, level: Int, id: String): Block {
@@ -133,8 +193,8 @@ object Markup {
             if (node.isBlock && out.isNotEmpty() && out.last() != '\n' && !out.endsWith("  ")) out.append('\n')
             val start = out.length
             if (tag == "img") {
-                out.append("〔图片 · ").append(node.attr("alt").ifBlank { "点按查看" }).append("〕")
-                marks.add(Mark(start, out.length, "a", node.attr("src")))
+                out.append('\uFFFC')
+                marks.add(Mark(start, out.length, "img", image = picture(node)))
             } else {
                 node.childNodes().forEach { append(it, depth + 1) }
                 if (out.length > start && tag in inlineTags) {
@@ -145,7 +205,7 @@ object Markup {
         for (n in nodes) append(n, 0)
         val text = out.toString().trimEnd()
         // Explicit labels can span multiple words. Don't infer additional links inside those labels.
-        if (marks.none { it.type == "a" || it.type == "code" }) {
+        if (marks.none { it.type == "a" || it.type == "code" || it.image != null }) {
             Links.find(text, 80).forEach { marks.add(Mark(it.start, it.end, "a", it.href)) }
         }
         return Block(text, level, style, marks, name)

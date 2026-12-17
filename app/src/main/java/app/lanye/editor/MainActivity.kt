@@ -40,15 +40,18 @@ data class Place(
     var anchor: String = "",
     var draft: String = "",
     var tab: Int = 0,
-    var query: String = ""
+    var query: String = "",
+    var point: ReadingPoint? = null
 ) {
     fun json() = JSONObject().put("doc", doc?.json()).put("pos", pos).put("preview", preview)
+        .put("point", point?.json())
         .put("anchor", anchor).put("draft", draft).put("tab", tab).put("q", query.take(128))
 
     companion object {
         fun parse(json: JSONObject) = Place(json.optJSONObject("doc")?.let(Document::parse),
             json.optInt("pos", -1), if (json.has("preview")) json.getBoolean("preview") else null,
-            json.optString("anchor"), json.optString("draft"), json.optInt("tab"), json.optString("q"))
+            json.optString("anchor"), json.optString("draft"), json.optInt("tab"), json.optString("q"),
+            ReadingPoint.parse(json.optJSONArray("point")))
     }
 }
 
@@ -62,6 +65,7 @@ class MainActivity : Activity() {
     lateinit var screen: Screen
         private set
     private var pendingLink: LinkTarget.Local? = null
+    private var pendingImages: Pair<Screen, () -> Unit>? = null
     private var pendingSave: ((Document?) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -183,6 +187,8 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_ESCAPE &&
+            (screen as? DocumentScreen)?.exitReading() == true) return true
         if (event.action == KeyEvent.ACTION_DOWN && event.isCtrlPressed) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_O -> { chooseFile(); return true }
@@ -252,6 +258,7 @@ class MainActivity : Activity() {
         } catch (_: android.content.ActivityNotFoundException) {
             toast("未找到系统文件选择器。")
             if (code == SAVE) completeSave(null)
+            if (code == TREE) { pendingLink = null; pendingImages = null }
         }
     }
 
@@ -259,10 +266,12 @@ class MainActivity : Activity() {
         launchPicker(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN)
     }
 
-    fun chooseFolder(link: LinkTarget.Local? = null) {
+    fun chooseFolder(link: LinkTarget.Local? = null, refreshImages: (() -> Unit)? = null) {
         pendingLink = link
+        pendingImages = refreshImages?.let { screen to it }
         launchPicker(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            if (link != null) screen.where.doc?.content?.let { putExtra(DocumentsContract.EXTRA_INITIAL_URI, it) }
+            if (link != null || refreshImages != null)
+                screen.where.doc?.content?.let { putExtra(DocumentsContract.EXTRA_INITIAL_URI, it) }
         }, TREE)
     }
 
@@ -286,6 +295,7 @@ class MainActivity : Activity() {
         if (resultCode != RESULT_OK || uri == null || uri.scheme != "content") {
             if (requestCode == SAVE) completeSave(null)
             pendingLink = null
+            pendingImages = null
             return
         }
         val flags = data.flags
@@ -297,16 +307,34 @@ class MainActivity : Activity() {
             }, { completeSave(null); alert("无法创建文件", it.friendly()) }) { completeSave(it) }
             TREE -> {
                 val link = pendingLink
+                val images = pendingImages
                 pendingLink = null
+                pendingImages = null
+                if (images != null && images.first !== screen) return
                 val current = screen.where.doc
                 screen.work({ files.root(uri.toString()) }, { alert("无法访问文件夹", it.friendly()) }) { tree ->
                     library.folder(tree)
-                    if (link == null || current == null) open(tree)
+                    if (images != null && current != null) screen.work({
+                        files.attach(current, tree.tree, selected = true)
+                            ?: throw UserError("请直接选择存放当前文档的文件夹，并确认文档未被替换。")
+                    }, { alert("无法关联文件夹", it.friendly()) }) { base ->
+                        if (screen.where.doc == current) {
+                            // Preserve the editor's identity, unsaved changes and original write permission.
+                            val attached = current.copy(tree = base.tree, parts = base.parts)
+                            screen.where.doc = attached
+                            library.opened(attached)
+                            images.second()
+                        }
+                    }
+                    else if (link == null || current == null) open(tree)
                     else screen.work({
-                        val base = files.attach(current, tree.tree) ?: throw UserError("所选目录中未找到当前文件，请选择包含它的文件夹。")
+                        val base = files.attach(current, tree.tree, selected = true)
+                            ?: throw UserError("所选目录中未找到当前文件，请选择包含它的文件夹。")
                         base to files.link(base, link.path)
                     }, { linkError(it) }) { (base, target) ->
-                        screen.where.doc = base
+                        val attached = current.copy(tree = base.tree, parts = base.parts)
+                        screen.where.doc = attached
+                        library.opened(attached)
                         open(target, link.anchor)
                     }
                 }
@@ -316,10 +344,13 @@ class MainActivity : Activity() {
 
     private fun fromUri(uri: Uri, flags: Int, mime: String, edit: Boolean = false) {
         val folders = library.folders
+        val previous = library.recents.firstOrNull { it.doc.uri == uri.toString() }?.doc?.tree
         screen.work({
             val doc = files.metadata(uri, mimeHint = mime,
                 writable = flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0)
-            folders.firstNotNullOfOrNull { runCatching { files.attach(doc, it.tree) }.getOrNull() } ?: doc
+            folders.firstNotNullOfOrNull {
+                runCatching { files.attach(doc, it.tree, selected = it.tree == previous) }.getOrNull()
+            } ?: doc
         }, { alert("打开失败", it.friendly()) }) { open(it, preview = if (edit) false else null) }
     }
 

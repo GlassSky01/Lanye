@@ -76,6 +76,9 @@ fun MainActivity.settings(refresh: () -> Unit) {
     link("字号、行距与代码显示") { typography {} }
     switchRow(body, "显示示例文件", "", library.showSamples) { library.showSamples = it }
     group("本地与隐私")
+    switchRow(body, "自动加载 HTTPS 图片", "阅读时向图片站点请求插图。对方可获知你的 IP 和访问时间。关闭后可逐张点按加载。", library.remoteImages) {
+        library.remoteImages = it
+    }
     switchRow(body, "保留最近记录", "记录文件位置和阅读进度，关闭时清除未收藏记录。", library.remember) {
         library.remember = it
     }
@@ -110,7 +113,7 @@ fun MainActivity.settings(refresh: () -> Unit) {
         link("查看写入异常的恢复文件") { recoveryFiles() }
     }
     group("关于蓝页  " + BuildConfig.VERSION_NAME)
-    body.put(label("文件在设备上处理。应用不申请联网权限，不收集统计数据。选择云盘文件或打开外部链接时，相关服务由对应应用提供。",
+    body.put(label("文件在设备上处理。应用仅为加载 HTTPS 插图联网，不上传文档，不收集统计数据。云盘文件和外部链接由相应应用处理。",
         14, secondary, lines = 0), fill, top = 6, bottom = 6)
     link("开源组件许可") {
         val value = assets.open("notices.txt").bufferedReader().use { it.readText() }

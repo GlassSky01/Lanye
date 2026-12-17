@@ -38,6 +38,20 @@ val red = 0xFFBE3544.toInt()
 val teal = 0xFF007F79.toInt()
 val violet = 0xFF624DBB.toInt()
 
+/** Document ink and paper are independent of the application accent. */
+object Paper {
+    val title = 0xFF242424.toInt()
+    val text = 0xFF333333.toInt()
+    val link = 0xFF434343.toInt()
+    val muted = 0xFF696969.toInt()
+    val faint = 0xFF888888.toInt()
+    val quote = 0xFFD3D3D3.toInt()
+    val line = 0xFFE3E3E3.toInt()
+    val shade = 0xFFF6F6F6.toInt()
+    val subtle = 0xFFFAFAFA.toInt()
+    const val selection = 0x30555555
+}
+
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 fun Context.dp(value: Float): Float = value * resources.displayMetrics.density
 fun View.pad(h: Int, v: Int = h) { pad(h, v, h, v) }

@@ -42,10 +42,11 @@ class SourceEdit(context: Context) : EditText(context) {
         isVerticalScrollBarEnabled = true
         isHorizontalScrollBarEnabled = true
         scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
-        setTextColor(ink)
-        setHintTextColor(muted)
-        highlightColor = 0x553D84FF
+        setTextColor(Paper.text)
+        setHintTextColor(Paper.muted)
+        highlightColor = Paper.selection
         includeFontPadding = true
+        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         setLineSpacing(context.dp(5f), 1f)
     }
@@ -58,7 +59,9 @@ class SourceEdit(context: Context) : EditText(context) {
         setLineSpacing(context.dp((if (code) minOf(5, prefs.spacing) else prefs.spacing).toFloat()), 1f)
         numbers = prefs.numbers && kind != Kind.TEXT && !longText
         gutterPaint.textSize = textSize * .76f
-        setHorizontallyScrolling(!prefs.wrap && kind != Kind.TEXT && !longText)
+        // Bound line breaking cost for minified sources and long embedded data URLs.
+        val wide = length() > 16_384 && containsWideLine(text)
+        setHorizontallyScrolling(wide || (!prefs.wrap && kind != Kind.TEXT && !longText))
         gutter = if (numbers) context.dp(20) + gutterPaint.measureText("0".repeat(maxOf(2, lines.count.toString().length))).toInt() else 0
         setPadding(gutter + context.dp(if (numbers) 12 else 20), context.dp(16), context.dp(16), context.dp(20))
         scrollTo(0, scrollY)
@@ -66,6 +69,14 @@ class SourceEdit(context: Context) : EditText(context) {
     }
 
     fun resetLines() { index = null; revealVersion++ }
+
+    private fun containsWideLine(value: CharSequence): Boolean {
+        var count = 0
+        for (i in value.indices) {
+            if (value[i] == '\n') count = 0 else if (++count > 16_384) return true
+        }
+        return false
+    }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
@@ -90,9 +101,9 @@ class SourceEdit(context: Context) : EditText(context) {
                     Highlight.Tone.KEYWORD -> 0xFF7848BC.toInt()
                     Highlight.Tone.NUMBER -> 0xFFB13E19.toInt()
                     Highlight.Tone.STRING -> 0xFF00745B.toInt()
-                    Highlight.Tone.COMMENT -> 0xFF647C90.toInt()
-                    Highlight.Tone.NAME -> 0xFF075DAD.toInt()
-                    Highlight.Tone.MARKUP -> blue
+                    Highlight.Tone.COMMENT -> Paper.muted
+                    Highlight.Tone.NAME -> 0xFF8A4D26.toInt()
+                    Highlight.Tone.MARKUP -> Paper.title
                     Highlight.Tone.TAG -> 0xFFBA3260.toInt()
                 }
                 if (t.to <= data.length) data.setSpan(Token(color), t.from, t.to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -110,13 +121,13 @@ class SourceEdit(context: Context) : EditText(context) {
         val current = lineNumbers.number(selectionStart)
         canvas.save()
         canvas.translate(scrollX.toFloat(), 0f)
-        gutterPaint.color = pale
+        gutterPaint.color = Paper.subtle
         canvas.drawRect(0f, scrollY.toFloat(), gutter.toFloat(), (scrollY + height).toFloat(), gutterPaint)
         for (visual in first..last) {
             val off = l.getLineStart(visual)
             if (off != 0 && text.getOrNull(off - 1) != '\n') continue
             val logical = lineNumbers.number(off)
-            gutterPaint.color = if (logical == current) blue else muted
+            gutterPaint.color = if (logical == current) Paper.title else Paper.faint
             val y = (l.getLineBaseline(visual) + totalPaddingTop).toFloat()
             canvas.drawText(logical.toString(), gutter - context.dp(8f), y, gutterPaint)
         }

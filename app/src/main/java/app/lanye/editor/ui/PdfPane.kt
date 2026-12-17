@@ -56,10 +56,11 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
     override fun start() {
         header("PDF  ·  " + formatBytes(doc.size))
         val frame = FrameLayout(a)
-        frame.setBackgroundColor(pale)
+        frame.setBackgroundColor(Paper.shade)
         frame.addView(image, FrameLayout.LayoutParams(fill, fill))
         frame.addView(state, FrameLayout.LayoutParams(fill, fill))
         put(frame, fill, 0, 1f)
+        readingArea(frame, exitOnTap = false)
         image.contentDescription = "PDF 页面，双指缩放，左右滑动翻页"
         image.swipe = { forward -> show(index + if (forward) 1 else -1) }
         image.tapped = ::clicked
@@ -116,8 +117,8 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
 
     private fun clicked(x: Float, y: Float) {
         if (rendering) return
-        val links = latest.getStringArrayList("links") ?: return
-        val rects = latest.getFloatArray("bounds") ?: return
+        val links = latest.getStringArrayList("links").orEmpty()
+        val rects = latest.getFloatArray("bounds") ?: floatArrayOf()
         for ((i, link) in links.withIndex()) {
             val j = i * 4
             if (j + 3 >= rects.size) break
@@ -129,6 +130,7 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
                 return
             }
         }
+        exitReading()
     }
     override fun stop() {
         if (bound) { a.unbindService(connection); bound = false }

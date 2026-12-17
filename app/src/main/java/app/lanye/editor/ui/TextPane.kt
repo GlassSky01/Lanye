@@ -41,6 +41,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     private var rendered = 0
     private var draftSerial = -1
     private var previousTop = 0
+    private var previousPoint: ReadingPoint? = null
     private var previousCell = 0 to 0
     private val colorize = Runnable { paintTokens() }
     private val updateDraft = Runnable { queueDraft() }
@@ -56,6 +57,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         put(search, fill)
         search.dismiss()
         put(stage, fill, 0, 1f)
+        readingArea(stage, toolbar = isTable)
         status.tap(pale, radius = 0) { goLine() }
         status.pad(16, 0)
         put(status, fill, 30)
@@ -65,17 +67,17 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         put(strip, fill, 56)
         edit.hint = "开始输入…"
         edit.setText(source.decoded.text, TextView.BufferType.EDITABLE)
-        edit.style(prefs, kind)
         edit.cursorChanged = {
             removeCallbacks(position)
             postDelayed(position, 45)
         }
         edit.historyMove = { move(it) }
         edit.addTextChangedListener(watcher)
-        stage.addView(edit, FrameLayout.LayoutParams(fill, fill))
         val pos = where.pos.coerceAtLeast(0)
         if (preview) {
+            edit.setSelection(0)
             if (isTable) previousCell = pos to 0 else previousTop = pos
+            previousPoint = where.point
         } else edit.setSelection(pos.coerceAtMost(edit.length()))
         renderMode()
         if (!preview) {
@@ -182,28 +184,33 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     private fun renderMode() {
+        if (!preview) exitReading()
         where.preview = preview
         previewTask?.cancel(true)
         rendered++
         val renderId = rendered
         grid?.let { previousCell = it.firstRow to it.firstCol }
-        reader?.let { previousTop = it.scrollY }
+        reader?.let { previousTop = it.scrollY; previousPoint = it.point() }
         reader = null
         grid = null
-        while (stage.childCount > 1) stage.removeViewAt(1)
-        edit.visibility = if (preview) GONE else VISIBLE
+        // An attached but GONE EditText can still run a zero-width layout in onPreDraw.
+        // This is very expensive for unbroken text such as an inline Base64 image.
+        if (preview) {
+            stage.hideKeyboard()
+            edit.clearFocus()
+            search.dismiss()
+        }
+        if (preview || edit.parent !== stage) stage.removeAllViews()
         adjustKeyboard()
         renderStrip()
         updateBar()
         if (!preview) {
             edit.style(prefs, kind)
+            if (edit.parent == null) stage.addView(edit, FrameLayout.LayoutParams(fill, fill))
             updatePosition()
             paintTokens()
             return
         }
-        edit.hideKeyboard()
-        edit.clearFocus()
-        search.dismiss()
         val data = edit.text.toString()
         val type = kind
         val ext = doc.name.ext()
@@ -223,20 +230,22 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             }
         }) { result ->
             if (renderId != rendered) return@work
-            stage.removeViewAt(1)
+            stage.removeAllViews()
             when (result) {
                 is Delimited -> {
                     val cell = previousCell
                     val view = Grid(a, result, cell.first, cell.second, ::cellChanged, ::follow)
                     grid = view
+                    view.readOnly(clearReading)
                     stage.addView(view, FrameLayout.LayoutParams(fill, fill))
                     if (cell.first > 0 || cell.second > 0) view.focus(cell.first, cell.second)
                 }
                 is Reading -> {
-                    val view = Reader(a, result, ::follow)
+                    val view = Reader(s, result, follow = ::follow)
                     reader = view
+                    view.showNotice(!clearReading)
+                    if (where.anchor.isEmpty()) view.restore(previousTop, previousPoint)
                     stage.addView(view, FrameLayout.LayoutParams(fill, fill))
-                    view.post { if (previousTop > 0 && where.anchor.isEmpty()) view.scrollTo(0, previousTop) }
                 }
             }
             if (where.anchor.isNotEmpty()) {
@@ -253,6 +262,20 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         grid = null
         previousCell = row to column
         renderMode()
+    }
+
+    override fun enterReading() {
+        if (!preview) {
+            preview = true
+            renderMode()
+        }
+        super.enterReading()
+    }
+
+    override fun readingChanged(clear: Boolean) {
+        grid?.readOnly(clear)
+        reader?.showNotice(!clear)
+        if (!clear) adjustKeyboard()
     }
 
     private fun renderStrip() {
@@ -272,6 +295,17 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             put(a.label(mode, 15, if (preview) white else blue, true), left = 6)
         }
         strip.put(switch, 90, 46)
+        if (preview && !isTable) {
+            val wide = resources.configuration.screenWidthDp >= 350
+            val focus = a.row(Gravity.CENTER).apply {
+                contentDescription = readingAction.title
+                tooltipText = readingAction.title
+                tap(radius = 12, action = readingAction.run)
+                put(a.glyph(readingAction.icon, blue), 20, 20)
+                if (wide) put(a.label("清屏", 15, blue, true), left = 6)
+            }
+            strip.put(focus, if (wide) 84 else 46, 46, left = 4)
+        }
         strip.put(Space(a), 0, 1, 1f)
         if (!preview || isTable) {
             strip.put(undo, 46, 48)
@@ -285,7 +319,8 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             else -> Action(R.drawable.ic_link, "文中链接") { links() }
         }
         strip.put(a.icon(tools.icon, tools.title, blue, tools.run), 46, 48)
-        if (preview && !isTable) strip.put(a.icon(R.drawable.ic_link, "链接列表", blue) { links() }, 46, 48)
+        if (preview && !isTable && tools.icon != R.drawable.ic_link)
+            strip.put(a.icon(R.drawable.ic_link, "链接列表", blue) { links() }, 46, 48)
         strip.put(a.icon(R.drawable.ic_font, "阅读与编辑设置") { typography() }, 46, 48)
     }
 
@@ -295,6 +330,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     private fun adjustKeyboard() {
+        if (clearReading) return
         val ime = if (Build.VERSION.SDK_INT >= 30) {
             rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
         } else height > 0 && rootView.height - height > a.dp(140)
@@ -378,9 +414,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     private fun links() {
-        val fromReader = reader?.reading?.blocks?.flatMap { item ->
-            item.marks.filter { it.type == "a" }.map { it.link }
-        }.orEmpty()
+        val fromReader = reader?.reading?.links().orEmpty()
         fun show(all: List<String>) {
             val values = all.distinct().take(300)
             if (values.isEmpty()) { a.toast("当前文档没有识别到链接"); return }
@@ -394,7 +428,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             val current = kind
             s.work({
                 if (current == Kind.MARKDOWN || current == Kind.HTML) {
-                    Markup.parse(data, current).blocks.flatMap { b -> b.marks.filter { it.type == "a" }.map { it.link } }
+                    Markup.parse(data, current).links()
                 } else Links.find(data.take(TextCodec.PREVIEW_CHARS)).map { it.href }
             }) { show(it) }
         }
@@ -433,6 +467,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
 
     override fun menu() {
         val options = buildList {
+            add(readingAction)
             add(Action(R.drawable.ic_save, "另存为", "在系统文件选择器中选择名称和位置") { save(true) })
             add(Action(R.drawable.ic_search_replace, "查找与替换") { find(true) })
             add(Action(R.drawable.ic_copy, "复制全部文本", "复制当前源码到系统剪贴板") {
@@ -587,6 +622,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     override fun checkpoint() {
+        where.point = if (preview && !isTable) reader?.point() ?: previousPoint.takeIf { reader == null } else null
         where.pos = when {
             preview && grid != null -> grid?.firstRow ?: 0
             preview -> reader?.scrollY ?: previousTop
@@ -596,6 +632,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     override fun shortcut(key: KeyEvent): Boolean {
+        exitReading()
         when (key.keyCode) {
             KeyEvent.KEYCODE_S -> save(key.isShiftPressed)
             KeyEvent.KEYCODE_Z -> move(key.isShiftPressed)

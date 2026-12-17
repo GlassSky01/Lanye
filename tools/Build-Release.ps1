@@ -53,8 +53,10 @@ try {
         throw 'Unexpected package name or version.'
     }
     $version = $Matches[1]
-    if ($manifest | Where-Object { $_ -match '^uses-permission|^application-debuggable' }) {
-        throw 'The release must be non-debuggable with no requested permissions.'
+    $permissions = @($manifest | Where-Object { $_ -match '^uses-permission' })
+    if (($manifest -match '^application-debuggable') -or $permissions.Count -ne 1 -or
+        $permissions[0] -notmatch "^uses-permission: name='android\.permission\.INTERNET'\s*$") {
+        throw 'The release must be non-debuggable and request only INTERNET for HTTPS images.'
     }
 
     New-Item -ItemType Directory -Force -Path $directory, $dist, $temp | Out-Null

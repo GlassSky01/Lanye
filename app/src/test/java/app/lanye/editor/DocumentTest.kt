@@ -81,14 +81,26 @@ class DocumentTest {
             "<style>hidden</style><img alt='示例' src='https://example.org/image.jpg'>"
         val result = Markup.parse(html, Kind.HTML)
         assertEquals("go", result.blocks.first().id)
-        val links = result.blocks.flatMap { it.marks }.filter { it.type == "a" }.map { it.link }
-        assertEquals(listOf("../a.md", "https://example.org/image.jpg"), links)
+        assertEquals(listOf("../a.md", "https://example.org/image.jpg"), result.links())
+        assertEquals(Illustration("https://example.org/image.jpg", "示例"), result.blocks.last().image)
         assertFalse(result.blocks.any { it.text.contains("bad()") || it.text.contains("hidden") })
         val md = Markup.parse("# 一节\n\n[本地](notes/%E4%BD%A0.md#L2) **粗体**\n\n|列名|列二|\n|---|---|\n|甲|乙|", Kind.MARKDOWN)
         assertEquals(1, md.blocks[0].level)
         assertTrue(md.blocks[1].marks.any { it.type == "strong" })
         assertTrue(md.blocks[1].marks.any { it.link == "notes/%E4%BD%A0.md#L2" })
         assertEquals("乙", md.blocks.last().table[1][1])
+    }
+
+    @Test fun bookPicturesStayInsideTheirArchive() {
+        val parts = mapOf(
+            "META-INF/container.xml" to "<container><rootfile full-path='doc/book.opf'/></container>",
+            "doc/book.opf" to "<package><item id='one' href='text/one.xhtml'/><itemref idref='one'/></package>",
+            "doc/text/one.xhtml" to "<h1>图册</h1><img src='../images/a.png'><img src='../../../outside.png'>",
+            "doc/images/a.png" to "test"
+        )
+        val images = withZip(parts, Office::read).blocks.mapNotNull { it.image }
+        assertEquals(PictureSource.Member("doc/images/a.png"), PictureSource.parse(images.first()))
+        assertThrows(UserError::class.java) { PictureSource.parse(images.last()) }
     }
 
     @Test fun officeRelationshipIsOnlyALink() {

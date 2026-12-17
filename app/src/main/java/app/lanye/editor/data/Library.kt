@@ -15,10 +15,13 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
 data class Recent(val doc: Document, val time: Long, val favorite: Boolean, val position: Int = 0,
-                  val preview: Boolean? = null)
+                  val preview: Boolean? = null, val point: ReadingPoint? = null)
 
 class Library(context: Context, private val files: Files) {
     private val store = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+    var remoteImages: Boolean
+        get() = store.getBoolean("remoteImages", true)
+        set(value) { store.edit().putBoolean("remoteImages", value).apply() }
     var remember: Boolean
         get() = store.getBoolean("remember", true)
         set(value) {
@@ -61,7 +64,8 @@ class Library(context: Context, private val files: Files) {
             for (i in 0 until history.length()) {
                 val o = history.getJSONObject(i)
                 items.add(Recent(Document.parse(o), o.optLong("time"), o.optBoolean("favorite"), o.optInt("position"),
-                    if (o.has("preview")) o.getBoolean("preview") else null))
+                    if (o.has("preview")) o.getBoolean("preview") else null,
+                    ReadingPoint.parse(o.optJSONArray("point"))))
             }
             val trees = JSONArray(store.getString("trees", "[]"))
             for (i in 0 until trees.length()) dirs.add(Document.parse(trees.getJSONObject(i)))
@@ -71,7 +75,8 @@ class Library(context: Context, private val files: Files) {
     private fun save() {
         val history = JSONArray()
         for (item in items) history.put(item.doc.json().put("time", item.time)
-            .put("favorite", item.favorite).put("position", item.position).put("preview", item.preview))
+            .put("favorite", item.favorite).put("position", item.position).put("preview", item.preview)
+            .put("point", item.point?.json()))
         val trees = JSONArray()
         dirs.forEach { trees.put(it.json()) }
         store.edit().putString("recent", history.toString()).putString("trees", trees.toString()).apply()
@@ -88,8 +93,10 @@ class Library(context: Context, private val files: Files) {
     }
 
     fun forgetFolder(tree: String) {
+        val standalone = items.filter { it.doc.tree == tree && it.doc.grant != tree }
         items.removeAll { it.doc.tree == tree }
         dirs.removeAll { it.tree == tree }
+        standalone.forEach { releaseUnused(it.doc) }
         files.release(tree)
         save()
     }
@@ -101,7 +108,8 @@ class Library(context: Context, private val files: Files) {
         val old = lookup(doc)
         val star = favorite ?: old?.favorite ?: false
         items.removeAll { it.doc.id == doc.id }
-        if (remember || star) items.add(0, Recent(doc, System.currentTimeMillis(), star, old?.position ?: 0, old?.preview))
+        if (remember || star) items.add(0, Recent(doc, System.currentTimeMillis(), star,
+            old?.position ?: 0, old?.preview, old?.point))
         while (items.count { !it.favorite } > 40) {
             val last = items.removeAt(items.indexOfLast { !it.favorite })
             releaseUnused(last.doc)
@@ -109,10 +117,10 @@ class Library(context: Context, private val files: Files) {
         save()
     }
 
-    fun position(doc: Document, offset: Int, preview: Boolean?) {
+    fun position(doc: Document, offset: Int, preview: Boolean?, point: ReadingPoint?) {
         if (!remember) return
         val index = items.indexOfFirst { it.doc.id == doc.id }
-        if (index >= 0) { items[index] = items[index].copy(position = offset, preview = preview); save() }
+        if (index >= 0) { items[index] = items[index].copy(position = offset, preview = preview, point = point); save() }
     }
 
     fun remove(doc: Document) {
@@ -124,7 +132,7 @@ class Library(context: Context, private val files: Files) {
     fun clearHistory() {
         val removed = items.filterNot { it.favorite }
         items.removeAll { !it.favorite }
-        items.replaceAll { it.copy(position = 0, preview = null) }
+        items.replaceAll { it.copy(position = 0, preview = null, point = null) }
         removed.forEach { releaseUnused(it.doc) }
         save()
     }

@@ -51,9 +51,16 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
                 kind == Kind.PDF -> PdfPane(this)
                 else -> BinaryPane(this)
             }
-            if (where.pos < 0) where.pos = if (where.preview == last?.preview) last?.position ?: 0 else 0
-            if (where.anchor.isNotEmpty()) where.pos = 0
-            if (source is TextSource && source.draft != null) where.pos = source.draft.position
+            if (where.pos < 0) {
+                val saved = last?.takeIf { where.preview == it.preview }
+                where.pos = saved?.position ?: 0
+                where.point = saved?.point
+            }
+            if (where.anchor.isNotEmpty()) { where.pos = 0; where.point = null }
+            if (source is TextSource && source.draft != null) {
+                where.pos = source.draft.position
+                where.point = null
+            }
             library.opened(current)
             removeAllViews()
             pane = page
@@ -63,6 +70,7 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
     }
 
     fun replaceText(source: TextSource) {
+        exitReading()
         pane?.stop()
         removeAllViews()
         val page = TextPane(this, source)
@@ -89,14 +97,17 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
 
     override fun checkpoint() {
         pane?.checkpoint()
-        if (where.pos >= 0) library.position(doc, where.pos, where.preview)
+        if (where.pos >= 0) library.position(doc, where.pos, where.preview, where.point)
     }
-    override fun back() = pane?.back() ?: false
+    fun exitReading() = pane?.exitReading() == true
+    fun claimTouch() { pane?.readingMode?.claimed() }
+    override fun back() = exitReading() || pane?.back() == true
     override fun leave(next: () -> Unit) { pane?.leave(next) ?: next() }
     override fun shortcut(key: KeyEvent) = pane?.shortcut(key) ?: false
     override fun pause() { pane?.pause(); checkpoint() }
     override fun stop() {
         checkpoint()
+        exitReading()
         pane?.stop()
         super.stop()
     }
@@ -108,6 +119,28 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
     val doc get() = s.doc
     val prefs get() = a.library
     val files get() = a.files
+    var readingMode: ReadingMode? = null
+        private set
+    protected val clearReading get() = readingMode?.active == true
+    protected val readingAction = Action(R.drawable.ic_fullscreen, "清屏阅读") { enterReading() }
+    protected fun readingArea(content: View, toolbar: Boolean = true, exitOnTap: Boolean = true) {
+        exitReading()
+        if (toolbar && readingMode == null) {
+            bar.addView(a.icon(readingAction.icon, readingAction.title, blue, readingAction.run).apply { tag = "reading" },
+                bar.childCount - 1, LayoutParams(a.dp(48), a.dp(48)))
+        }
+        readingMode = ReadingMode(this, content, exitOnTap)
+    }
+    protected open fun enterReading() { readingMode?.enter() }
+    fun exitReading() = readingMode?.exit() == true
+    open fun readingChanged(clear: Boolean) {}
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        readingMode?.beforeTouch(event)
+        val handled = super.dispatchTouchEvent(event)
+        readingMode?.afterTouch(event)
+        return handled
+    }
     protected val title = a.label(doc.name, 17, ink, true).apply {
         setSingleLine()
         ellipsize = TextUtils.TruncateAt.MIDDLE
@@ -134,6 +167,7 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
     }
 
     protected fun commonActions(info: String = "") = buildList {
+        if (readingMode != null && this@Pane !is TextPane) add(readingAction)
         if (!doc.sample && !doc.fresh && doc.member.isEmpty()) {
             val starred = prefs.lookup(doc)?.favorite == true
             add(Action(R.drawable.ic_star, if (starred) "取消收藏" else "收藏文件") {
@@ -148,6 +182,11 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
     protected open fun menu() { a.sheet(doc.name, commonActions()) }
 
     protected fun failure(reason: String) {
+        exitReading()
+        if (readingMode != null) {
+            bar.findViewWithTag<View>("reading")?.let { bar.removeView(it) }
+            readingMode = null
+        }
         while (childCount > 2) removeViewAt(2)
         put(a.errorView(reason, if (doc.member.isEmpty()) "用其他应用打开" else "返回") {
             if (doc.member.isEmpty()) a.openWith(doc) else a.back()

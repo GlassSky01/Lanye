@@ -126,15 +126,26 @@ class Files(private val context: Context) {
         return node
     }
 
-    /** Attach a single-file grant only after verifying the same provider document ID in the tree. */
-    fun attach(doc: Document, tree: String): Document? {
+    /** Only a folder explicitly associated by the user may bridge two distinct SAF providers. */
+    fun attach(doc: Document, tree: String, selected: Boolean = false): Document? {
         val treeUri = Uri.parse(tree)
-        if (doc.content.authority != treeUri.authority || !DocumentsContract.isDocumentUri(context, doc.content)) return null
+        if (doc.content.authority != treeUri.authority || !DocumentsContract.isDocumentUri(context, doc.content)) {
+            // Android's Recents can hand us a MediaStore URI while the folder uses ExternalStorage.
+            // Compare the original bytes, never the edited draft. Preserve the original write target.
+            if (!selected || doc.size > TextCodec.EDIT_BYTES || doc.name.isBlank()) return null
+            val sibling = try { find(tree, listOf(doc.name)) } catch (_: FileNotFoundException) { return null }
+            if (sibling.folder || sibling.size > TextCodec.EDIT_BYTES ||
+                (doc.size >= 0 && sibling.size >= 0 && doc.size != sibling.size)) return null
+            val original = prefix(doc, TextCodec.EDIT_BYTES + 1)
+            if (original.size > TextCodec.EDIT_BYTES ||
+                !original.contentEquals(prefix(sibling, original.size + 1))) return null
+            return doc.copy(tree = tree, parts = sibling.parts)
+        }
         val id = DocumentsContract.getDocumentId(doc.content)
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         val path = if (id.startsWith("$rootId/")) id.removePrefix("$rootId/").split('/') else listOf(doc.name)
         if (path.size > 48) return null
-        val fromTree = find(tree, path)
+        val fromTree = try { find(tree, path) } catch (_: FileNotFoundException) { return null }
         return fromTree.takeIf { DocumentsContract.getDocumentId(it.content) == id }
     }
 

@@ -64,7 +64,8 @@ object Office {
                 if (cells + n > MAX_CELLS) { limited = true; return }
                 cells += n
             }
-            val count = b.text.length + b.table.sumOf { r -> r.sumOf { it.length } }
+            val count = b.text.length + b.table.sumOf { r -> r.sumOf { it.length } } +
+                (b.image?.let { it.source.length + it.alt.length + it.target.length } ?: 0)
             if (characters + count > MAX_CHARS) { limited = true; return }
             characters += count
             blocks.add(b)
@@ -316,7 +317,15 @@ object Office {
                         if (dest != null && dest in chapters) mark.copy(link = "#chapter-" + chapters.indexOf(dest)) else mark
                     }
                 }
-                out.add(b.copy(id = if (i == 0) id else b.id, marks = marks))
+                val picture = b.image?.let { pic ->
+                    val local = Links.classify(pic.source) as? LinkTarget.Local
+                    if (local == null) pic else {
+                        // A relative path in an EPUB can only name a member of that same book.
+                        val member = Links.resolve(path.split('/').dropLast(1), local.path)?.joinToString("/")
+                        pic.copy(member = member?.takeIf { it in pkg.names }.orEmpty())
+                    }
+                }
+                out.add(b.copy(id = if (i == 0) id else b.id, marks = marks, image = picture))
             }
         }
     }

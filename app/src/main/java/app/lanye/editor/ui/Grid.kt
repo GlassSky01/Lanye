@@ -18,6 +18,11 @@ class Grid(
     private val body = a.column()
     private val scroller = a.scroll(body).apply { isFillViewport = false }
     private val horizontal = HorizontalScrollView(a)
+    private val editableCells = mutableListOf<TextView>()
+    fun readOnly(clear: Boolean) {
+        getChildAt(0).visibility = if (clear) GONE else VISIBLE
+        editableCells.forEach { it.isClickable = !clear; it.isFocusable = !clear }
+    }
     private val status = a.label("", 13, deep, true)
     private val previous = a.icon(R.drawable.ic_prev, "上一组行", blue) { firstRow -= rowCount; drawTable() }
     private val next = a.icon(R.drawable.ic_next, "下一组行", blue) { firstRow += rowCount; drawTable() }
@@ -40,6 +45,7 @@ class Grid(
     }
 
     private fun drawTable() {
+        editableCells.clear()
         body.removeAllViews()
         firstRow = firstRow.coerceIn(0, table.rows.lastIndex) / rowCount * rowCount
         firstCol = firstCol.coerceIn(0, table.columns - 1) / colCount * colCount
@@ -56,9 +62,9 @@ class Grid(
             (longest.toInt() + 30).coerceIn(92, 202)
         }
         fun cell(value: String, header: Boolean = false, first: Boolean = false, align: Int = Gravity.CENTER_VERTICAL): TextView {
-            return a.label(value, if (header) 13 else 15, if (header || first) deep else ink, header || first,
+            return a.label(value, if (header) 13 else 15, if (header || first) Paper.title else Paper.text, header || first,
                 if (header) 1 else 2, align).apply {
-                setBackgroundColor(if (header) tint else if (first) pale else white)
+                setBackgroundColor(if (header) Paper.shade else if (first) Paper.subtle else white)
                 pad(if (header) 4 else 12, 6)
             }
         }
@@ -66,7 +72,7 @@ class Grid(
         top.put(cell("#", true, align = Gravity.CENTER), 44, 38, right = 1)
         for (j in firstCol until endCol) top.put(cell(Delimited.columnName(j), true, align = Gravity.CENTER),
             width[j - firstCol], 38, right = 1)
-        body.setBackgroundColor(rule)
+        body.setBackgroundColor(Paper.line)
         body.put(top, fill, bottom = 1)
         for (i in firstRow until last) {
             val row = a.row()
@@ -75,7 +81,8 @@ class Grid(
                 val value = table.rows[i].getOrNull(j)?.text.orEmpty()
                 val view = cell(value.take(300), first = i == 0)
                 view.contentDescription = Delimited.columnName(j) + (i + 1) + " " + value.take(100)
-                view.tap(if (i == 0) pale else white, 0) { edit(i, j) }
+                view.tap(if (i == 0) Paper.subtle else white, 0) { edit(i, j) }
+                editableCells.add(view)
                 view.pad(12, 5)
                 row.put(view, width[j - firstCol], 56, right = 1)
             }

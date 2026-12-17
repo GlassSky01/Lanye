@@ -161,10 +161,12 @@ class ImagePane(s: DocumentScreen) : Pane(s) {
             removeView(state)
             detail.text = a.getString(R.string.pair, size, formatBytes(file.size))
             image.contentDescription = file.name + "，双击或双指缩放"
-            image.setBackgroundColor(pale)
+            image.setBackgroundColor(Paper.shade)
             image.scaled = { amount.text = a.getString(R.string.zoom, it) }
             image.display(draw)
             put(image, fill, 0, 1f)
+            readingArea(image, exitOnTap = false)
+            image.tapped = { _, _ -> exitReading() }
             (draw as? Animatable)?.start()
             val actions = a.row(Gravity.CENTER)
             actions.put(a.icon(R.drawable.ic_minus, "缩小") { image.scaleAt(.7f) }, 52, 48)

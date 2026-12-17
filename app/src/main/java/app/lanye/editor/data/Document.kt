@@ -7,6 +7,19 @@ import app.lanye.editor.core.Kind
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A visual block and its local offset survive different heights of unloaded illustrations. */
+data class ReadingPoint(val index: Int, val offset: Int, val height: Int) {
+    fun json(): JSONArray = JSONArray().put(index).put(offset).put(height)
+    companion object {
+        fun parse(raw: JSONArray?): ReadingPoint? {
+            if (raw == null || raw.length() != 3) return null
+            val point = ReadingPoint(raw.optInt(0), raw.optInt(1), raw.optInt(2))
+            return point.takeIf { it.index in 0..3000 && it.height in 1..16_000_000 &&
+                it.offset in -10000..it.height }
+        }
+    }
+}
+
 /** Provider identifiers are opaque. parts are names obtained by walking a granted tree. */
 data class Document(
     val uri: String,
@@ -26,7 +39,8 @@ data class Document(
     val kind get() = if (folder) Kind.FOLDER else Formats.of(name, mime)
     val id get() = uri + if (member.isEmpty()) "" else "\n$member"
     val canOverwrite get() = writable && !fresh && !sample && member.isEmpty()
-    val grant get() = tree.ifEmpty { uri }
+    // A standalone URI keeps its own permission even after a folder is linked for relative images.
+    val grant get() = if (tree.isNotEmpty() && DocumentsContract.isTreeUri(content)) tree else uri
 
     fun json() = JSONObject().put("uri", uri).put("name", name).put("mime", mime)
         .put("size", size).put("write", writable).put("tree", tree)

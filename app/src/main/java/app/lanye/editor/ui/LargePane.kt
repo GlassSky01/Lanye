@@ -9,7 +9,7 @@ import app.lanye.editor.data.friendly
 
 class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
     private val stack = arrayListOf<Long>()
-    private val reading = a.label("", 16, ink, lines = 0)
+    private val reading = a.label("", 16, Paper.text, lines = 0)
     private val scroll = a.scroll(reading)
     private val info = a.label("", 13, secondary, align = Gravity.CENTER)
     private val previous = a.icon(R.drawable.ic_prev, "上一段", blue) {
@@ -24,9 +24,13 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
             a.typography { style() }
         }))
         reading.setTextIsSelectable(true)
-        reading.pad(18, 16, 18, 36)
+        reading.breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+        reading.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        reading.highlightColor = Paper.selection
+        reading.pad(22, 18, 22, 36)
         if (doc.kind != Kind.TEXT) reading.typeface = Typeface.MONOSPACE
         put(scroll, fill, 0, 1f)
+        readingArea(scroll)
         divider()
         val controls = a.row()
         controls.put(previous, 52, 52)
