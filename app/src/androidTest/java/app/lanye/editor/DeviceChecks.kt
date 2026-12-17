@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.*
 import android.os.*
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -75,13 +76,12 @@ class DeviceChecks : Instrumentation() {
             val meta = ParcelFileDescriptor.open(output, ParcelFileDescriptor.MODE_WRITE_ONLY).use { api.page(0, 800, it) }
             check(output.length() > 1000)
             report.appendLine("OK  Two-page PDF opened and first page rendered through isolated service")
-            if (Build.VERSION.SDK_INT >= 35) {
-                val links = meta.getStringArrayList("links").orEmpty()
-                val rects = meta.getFloatArray("bounds")
-                report.appendLine("Test links: $links, rectangles: " + rects?.joinToString())
-                check(links.contains("https://example.org/"))
-                check(links.contains("#page=2"))
-            }
+            val links = meta.getStringArrayList("links").orEmpty()
+            val rects = checkNotNull(meta.getFloatArray("bounds"))
+            check(links.contains("https://example.org/"))
+            check(links.contains("#page=2"))
+            check(rects.size == links.size * 4 && rects.all { it in 0f..1f })
+            report.appendLine("OK  PDF external and local destinations with page-relative bounds")
         } finally {
             targetContext.unbindService(connection)
             input.delete()
@@ -138,7 +138,41 @@ class DeviceChecks : Instrumentation() {
                 report.appendLine("OK  CSV with multiline value")
             }
             externalLink(activity)
+            runOnMainSync { activity.open(Document.demo(Document.demos[3]), preview = false) }
+            onScreen({ views -> views.any { it is SourceEdit } }) { views ->
+                views.filterIsInstance<SourceEdit>().single().text.append("\n// Unsaved")
+            }
+            waitForIdleSync()
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            dialogClick("保存修改", "取消")
+            onScreen({ views -> views.any { it is SourceEdit } }) { views ->
+                check(views.filterIsInstance<SourceEdit>().single().text.endsWith("// Unsaved"))
+            }
+            waitForIdleSync()
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            dialogClick("保存修改", "放弃修改")
+            onScreen({ views -> views.any { it.contentDescription?.startsWith("C3 ") == true } }) {
+                report.appendLine("OK  System back prompts for unsaved changes, cancel preserves edits, discard returns")
+            }
         } finally { runOnMainSync { activity.finish() } }
+    }
+
+    private fun dialogClick(message: String, action: String, before: () -> Unit = {}) {
+        val automation = uiAutomation
+        val deadline = SystemClock.uptimeMillis() + 10000
+        while (SystemClock.uptimeMillis() < deadline) {
+            val root = automation.rootInActiveWindow
+            if (root != null && root.findAccessibilityNodeInfosByText(message).isNotEmpty()) {
+                val button = root.findAccessibilityNodeInfosByText(action).firstOrNull()
+                before()
+                if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
+                    waitForIdleSync()
+                    return
+                }
+            }
+            SystemClock.sleep(100)
+        }
+        error("Dialog button missing: $action")
     }
 
     /** Intercept the OS handoff so a passing test never opens a real browser. */
@@ -154,23 +188,10 @@ class DeviceChecks : Instrumentation() {
         }
         addMonitor(monitor)
         try {
-            val automation = uiAutomation
             runOnMainSync { activity.follow(Document.demo(Document.demos[0]), url) { error("Wrong link type") } }
-            val deadline = SystemClock.uptimeMillis() + 10000
-            var confirmed = false
-            while (SystemClock.uptimeMillis() < deadline) {
-                val root = automation.rootInActiveWindow
-                if (root != null && root.findAccessibilityNodeInfosByText("example.invalid").isNotEmpty()) {
-                    val button = root.findAccessibilityNodeInfosByText("继续").firstOrNull()
-                    check(received.isEmpty()) { "The browser was launched before confirmation" }
-                    if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
-                        confirmed = true
-                        break
-                    }
-                }
-                SystemClock.sleep(100)
+            dialogClick("example.invalid", "继续") {
+                check(received.isEmpty()) { "The browser was launched before confirmation" }
             }
-            check(confirmed) { "Confirmation dialog missing" }
             val intent = checkNotNull(received.poll(5, TimeUnit.SECONDS))
             check(intent.dataString == url && intent.hasCategory(Intent.CATEGORY_BROWSABLE))
             check(intent.clipData == null && intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0)

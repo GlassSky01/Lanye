@@ -123,8 +123,13 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
     }
 
+    // Android 13+ routes back through the platform OnBackInvokedDispatcher registered
+    // in onCreate. Keep the Activity callback exclusively for Android 8 through 12L.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onBackPressed() = back()
+    override fun onBackPressed() {
+        if (Build.VERSION.SDK_INT < 33) back() else super.onBackPressed()
+    }
 
     fun back() {
         if (screen.back()) return

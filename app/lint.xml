@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- These screens are constructed directly with the active document and callbacks.
+         The XML layout editor never instantiates them. Keep all other view checks enabled. -->
+    <issue id="ViewConstructor">
+        <ignore path="src/main/java/app/lanye/editor/ui/" />
+    </issue>
+</lint>
