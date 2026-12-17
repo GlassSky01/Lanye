@@ -1,0 +1,207 @@
+package app.lanye.editor.ui
+
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.view.*
+import android.widget.*
+import app.lanye.editor.MainActivity
+import app.lanye.editor.Place
+import app.lanye.editor.R
+import app.lanye.editor.core.*
+import app.lanye.editor.data.*
+
+data class TextSource(
+    val decoded: Decoded,
+    val hash: String?,
+    val draft: Draft? = null,
+    val partial: Boolean = false
+)
+
+class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
+    var doc: Document
+        get() = requireNotNull(where.doc)
+        set(value) { where.doc = value }
+    private var pane: Pane? = null
+
+    override fun start() {
+        put(navBar(doc.name), fill)
+        put(a.loading("正在打开文件"), fill, 0, 1f)
+        val current = doc
+        val draftId = where.draft
+        work({
+            val draft = if (draftId.isNotEmpty()) runCatching { a.drafts.read(draftId) }.getOrNull() else null
+            when {
+                draft != null -> TextSource(Decoded(draft.text, draft.format), draft.originalHash, draft)
+                current.fresh -> TextSource(Decoded("", TextFormat()), null)
+                current.kind.editable -> readText(current)
+                else -> current.kind
+            }
+        }, { error(it) }) { source ->
+            val kind = (source as? Kind) ?: current.kind
+            val page = when {
+                source is TextSource -> TextPane(this, source)
+                kind == Kind.ARCHIVE -> ArchivePane(this)
+                kind == Kind.OFFICE || kind == Kind.BOOK -> OfficePane(this)
+                kind == Kind.IMAGE -> ImagePane(this)
+                kind == Kind.VIDEO || kind == Kind.AUDIO -> MediaPane(this, kind)
+                kind == Kind.PDF -> PdfPane(this)
+                else -> BinaryPane(this)
+            }
+            if (where.pos < 0) where.pos = library.lookup(current)?.position ?: 0
+            if (where.anchor.isNotEmpty()) where.pos = 0
+            if (source is TextSource && source.draft != null) where.pos = source.draft.position
+            library.opened(current)
+            removeAllViews()
+            pane = page
+            put(page, fill, fill)
+            page.start()
+        }
+    }
+
+    fun replaceText(source: TextSource) {
+        pane?.stop()
+        removeAllViews()
+        val page = TextPane(this, source)
+        pane = page
+        put(page, fill, fill)
+        page.start()
+    }
+
+    private fun readText(current: Document): Any {
+        val bytes = files.prefix(current, TextCodec.EDIT_BYTES + 1)
+        Formats.signature(bytes)?.let { return it }
+        val partial = bytes.size > TextCodec.EDIT_BYTES
+        return try {
+            val data = if (partial) bytes.copyOf(512 * 1024) else bytes
+            val decoded = TextCodec.decode(data, partial = partial)
+            TextSource(decoded, if (partial) null else TextCodec.hash(bytes), partial = partial)
+        } catch (_: BinaryFile) { Kind.BINARY }
+    }
+
+    private fun error(e: Throwable) {
+        removeAllViews()
+        put(navBar(doc.name), fill)
+        put(a.errorView(e.friendly(), "重新选择文件") { a.chooseFile() }, fill, 0, 1f)
+    }
+
+    override fun checkpoint() {
+        pane?.checkpoint()
+        if (where.pos >= 0) library.position(doc, where.pos)
+    }
+    override fun back() = pane?.back() ?: false
+    override fun leave(next: () -> Unit) { pane?.leave(next) ?: next() }
+    override fun shortcut(key: KeyEvent) = pane?.shortcut(key) ?: false
+    override fun pause() { pane?.pause(); checkpoint() }
+    override fun stop() {
+        checkpoint()
+        pane?.stop()
+        super.stop()
+    }
+}
+
+abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
+    val a get() = s.a
+    val where get() = s.where
+    val doc get() = s.doc
+    val prefs get() = a.library
+    val files get() = a.files
+    protected val title = a.label(doc.name, 17, ink, true).apply {
+        setSingleLine()
+        ellipsize = TextUtils.TruncateAt.MIDDLE
+    }
+    protected val detail = a.label("", 12, muted)
+    protected val bar = a.row().apply {
+        pad(4, 0)
+        put(a.icon(R.drawable.ic_back, "返回") { a.back() }, 48, 48)
+        val labels = a.column(Gravity.CENTER_VERTICAL)
+        labels.put(title, fill)
+        labels.put(detail, fill, top = 3)
+        labels.tap { a.properties(doc) }
+        put(labels, 0, 58, 1f, left = 3, right = 2)
+    }
+
+    init { orientation = VERTICAL }
+
+    protected fun header(description: String, extra: List<Action> = emptyList()) {
+        detail.text = description
+        for (action in extra) bar.put(a.icon(action.icon, action.title, action.color, action.run), 48, 48)
+        bar.put(a.icon(R.drawable.ic_more, "更多操作") { menu() }, 48, 48)
+        put(bar, fill)
+        divider()
+    }
+
+    protected fun commonActions(info: String = "") = buildList {
+        if (!doc.sample && !doc.fresh && doc.member.isEmpty()) {
+            val starred = prefs.lookup(doc)?.favorite == true
+            add(Action(R.drawable.ic_star, if (starred) "取消收藏" else "收藏文件") {
+                prefs.opened(doc, !starred)
+                a.toast(if (starred) "已取消收藏" else "已收藏")
+            })
+            add(Action(R.drawable.ic_external, "用其他应用打开") { a.openWith(doc) })
+        }
+        add(Action(R.drawable.ic_info, "文件信息") { a.properties(doc, info) })
+        add(Action(R.drawable.ic_home, "回到首页") { a.home() })
+    }
+    protected open fun menu() { a.sheet(doc.name, commonActions()) }
+
+    protected fun failure(reason: String) {
+        while (childCount > 2) removeViewAt(2)
+        put(a.errorView(reason, if (doc.member.isEmpty()) "用其他应用打开" else "返回") {
+            if (doc.member.isEmpty()) a.openWith(doc) else a.back()
+        }, fill, 0, 1f)
+    }
+
+    abstract fun start()
+    open fun checkpoint() {}
+    open fun pause() {}
+    open fun stop() {}
+    open fun back() = false
+    open fun leave(next: () -> Unit) { next() }
+    open fun shortcut(key: KeyEvent) = false
+}
+
+class BinaryPane(s: DocumentScreen) : Pane(s) {
+    override fun start() {
+        header("二进制 · 只读")
+        val body = a.column().apply { pad(20) }
+        put(a.scroll(body), fill, 0, 1f)
+        body.put(a.fileBadge(doc), 52, 52)
+        body.put(a.label("此格式没有内置编辑器", 19, ink, true), top = 16)
+        body.put(a.label("为避免损坏文件，以下仅显示开头的字节。若这是文本文件，可尝试其他编码。",
+            15, secondary, lines = 0), fill, top = 8)
+        if (doc.member.isEmpty()) body.put(a.button("用其他应用打开", true) { a.openWith(doc) }, top = 16)
+        if (doc.kind.editable) body.put(a.button("选择文本编码") {
+            AlertDialogHelper.chooseEncoding(a) { name ->
+                s.work({
+                    val data = files.input(doc).use { it.bounded(TextCodec.EDIT_BYTES) }
+                    TextSource(TextCodec.decode(data, name), TextCodec.hash(data))
+                }) { openAsText(it) }
+            }
+        }, top = 12)
+        body.put(a.label("十六进制预览", 14, blue, true), top = 24, bottom = 10)
+        s.work({ files.prefix(doc, 512) }, { failure(it.friendly()) }) { bytes ->
+            val lines = bytes.asList().chunked(8).mapIndexed { i, chunk ->
+                "%04X  ".format(i * 8) + chunk.joinToString(" ") { "%02X".format(it) }
+            }.joinToString("\n")
+            val text = a.label(lines, 13, secondary, lines = 0).apply {
+                typeface = Typeface.MONOSPACE
+                setTextIsSelectable(true)
+                setHorizontallyScrolling(true)
+            }
+            body.put(HorizontalScrollView(a).apply { addView(text) }, fill)
+        }
+    }
+
+    private fun openAsText(source: TextSource) {
+        s.replaceText(source)
+    }
+}
+
+object AlertDialogHelper {
+    fun chooseEncoding(a: MainActivity, use: (String) -> Unit) {
+        val options = TextCodec.charsets.filter { java.nio.charset.Charset.isSupported(it) }
+        android.app.AlertDialog.Builder(a).setTitle("选择文本编码").setItems(options.toTypedArray()) { _, i ->
+            use(options[i])
+        }.setNegativeButton("取消", null).show()
+    }
+}

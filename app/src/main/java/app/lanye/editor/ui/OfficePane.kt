@@ -1,0 +1,38 @@
+package app.lanye.editor.ui
+
+import app.lanye.editor.R
+import app.lanye.editor.core.*
+import app.lanye.editor.data.friendly
+
+class OfficePane(s: DocumentScreen) : Pane(s) {
+    private var reader: Reader? = null
+    override fun start() {
+        header(doc.kind.title + "  ·  只读", listOf(
+            Action(R.drawable.ic_list, "目录") { reader?.outline() },
+            Action(R.drawable.ic_font, "阅读设置") { a.typography { reader?.reading?.let { render(it) } } }
+        ))
+        put(a.loading("正在提取正文"), fill, 0, 1f)
+        val file = doc
+        s.work({ files.archive(file, Office::read) }, { failure(it.friendly()) }) { render(it) }
+    }
+
+    private fun render(reading: Reading) {
+        val pos = reader?.scrollY ?: where.pos
+        while (childCount > 2) removeViewAt(2)
+        val display = Reader(a, reading) { link ->
+            a.follow(doc, link) { anchor ->
+                if (reader?.jump(anchor) != true) a.toast("未找到目标位置")
+            }
+        }
+        reader = display
+        put(display, fill, 0, 1f)
+        display.post {
+            if (where.anchor.isNotEmpty()) {
+                display.jump(where.anchor)
+                where.anchor = ""
+            } else display.scrollTo(0, maxOf(0, pos))
+        }
+    }
+
+    override fun checkpoint() { reader?.let { where.pos = it.scrollY } }
+}

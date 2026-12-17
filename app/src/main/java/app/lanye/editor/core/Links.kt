@@ -21,7 +21,7 @@ object Links {
     private val phone = Regex("(?i)tel:\\+?[0-9 ()-]{3,32}")
     private val mail = Regex("(?i)mailto:[^@?,;\\s]+@[^@?,;\\s]+")
     private val inline = Regex(
-        """(?i)(?:https?://|www\.)[^\s<>"'“”‘’，。！？、；（）【】]+|(?:mailto:)?[\w.+-]+@[\w.-]+\.[a-z]{2,20}|(?:file://|(?:\.\.?/)+)[^\s<>"'，。！？、；（）【】]+|(?:[\w\u4e00-\u9fff.+-]+/)*[\w\u4e00-\u9fff.+-]+\.(?:md|txt|json|csv|tsv|pdf|html?|xml|docx|pptx|xlsx|kt|py|js|java|png|jpg|jpeg|gif|webp|mp[34]|svg|epub|yaml|yml|log|zip)(?:#[^\s]*?)?(?![\w])"""
+        """(?i)(?:https?://|www\.)[^\s<>"'“”‘’，。！？、；（）【】]++|(?<![\w.+-])(?:mailto:)?[\w.+-]{1,128}+@[\w.-]{1,254}\.[a-z]{2,20}|(?:file://|\.\.?/)[^\s<>"'，。！？、；（）【】]++|(?<![\w\u4e00-\u9fff.+/-])(?:[\w\u4e00-\u9fff.+-]{1,255}+/){0,48}+[\w\u4e00-\u9fff.+-]{1,255}\.(?:md|txt|json|csv|tsv|pdf|html?|xml|docx|pptx|xlsx|kt|py|js|java|png|jpg|jpeg|gif|webp|mp[34]|svg|epub|yaml|yml|log|zip)(?:#[^\s，。！？、；（）【】]*)?(?![\w])"""
     )
 
     private fun decoded(value: String) = URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
