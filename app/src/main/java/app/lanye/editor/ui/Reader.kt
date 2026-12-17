@@ -173,8 +173,7 @@ class Reader(
             value.typeface = Typeface.MONOSPACE
             value.textSize = maxOf(12, size - 1).toFloat()
         }
-        value.breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-        value.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        value.simpleWrapping()
         value.setTextIsSelectable(true)
         value.text = text
         value.setLineSpacing(a.dp((if (heading) 4 else space).toFloat()), 1f)

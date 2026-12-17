@@ -24,8 +24,7 @@ class LargePane(s: DocumentScreen, private var page: TextPage) : Pane(s) {
             a.typography { style() }
         }))
         reading.setTextIsSelectable(true)
-        reading.breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-        reading.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        reading.simpleWrapping()
         reading.highlightColor = Paper.selection
         reading.pad(22, 18, 22, 36)
         if (doc.kind != Kind.TEXT) reading.typeface = Typeface.MONOSPACE

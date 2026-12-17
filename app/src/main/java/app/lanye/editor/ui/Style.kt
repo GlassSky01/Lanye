@@ -54,6 +54,13 @@ object Paper {
 
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 fun Context.dp(value: Float): Float = value * resources.displayMetrics.density
+fun TextView.simpleWrapping() {
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+        breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
+    }
+    hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+}
+
 fun View.pad(h: Int, v: Int = h) { pad(h, v, h, v) }
 fun View.pad(l: Int, t: Int, r: Int, b: Int) {
     setPadding(context.dp(l), context.dp(t), context.dp(r), context.dp(b))

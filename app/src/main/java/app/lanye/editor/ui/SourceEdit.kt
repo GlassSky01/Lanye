@@ -46,8 +46,7 @@ class SourceEdit(context: Context) : EditText(context) {
         setHintTextColor(Paper.muted)
         highlightColor = Paper.selection
         includeFontPadding = true
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-        hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+        simpleWrapping()
         setLineSpacing(context.dp(5f), 1f)
     }
 
