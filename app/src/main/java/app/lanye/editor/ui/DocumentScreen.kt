@@ -172,6 +172,9 @@ abstract class Pane(val s: DocumentScreen) : LinearLayout(s.a) {
         return super.dispatchGenericMotionEvent(event)
     }
 
+    override fun onInterceptTouchEvent(event: MotionEvent) =
+        readingMode?.interceptBack == true || super.onInterceptTouchEvent(event)
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         readingMode?.beforeTouch(event)
         val handled = super.dispatchTouchEvent(event)

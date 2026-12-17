@@ -10,6 +10,15 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import kotlin.math.abs
 
+// Android 10 and 11 reserve a strip on each side for gestures. A single side inset can
+// instead be a landscape navigation bar, or a display cutout.
+@Suppress("DEPRECATION")
+private fun View.legacyEdgeWidth(): Int {
+    if (Build.VERSION.SDK_INT < 29 || Build.VERSION.SDK_INT > 30) return 0
+    val zone = rootWindowInsets?.systemGestureInsets ?: return 0
+    return minOf(context.dp(18), zone.left, zone.right)
+}
+
 /** The document gets the full window. Only the floating controls need space for system UI. */
 @Suppress("DEPRECATION")
 class ReadingBars(
@@ -60,7 +69,12 @@ class ReadingBars(
     }
 
     fun update(reading: Boolean, hide: Boolean) {
-        if (overlay == reading && hidden == hide) return
+        if (overlay == reading && hidden == hide) {
+            // A system Back gesture can reveal the status and navigation bars even though
+            // the next document inherits the same reading mode.
+            if (hide) resume()
+            return
+        }
         val layoutChanged = overlay != reading
         val visibilityChanged = hidden != hide
         overlay = reading
@@ -84,18 +98,22 @@ class ReadingBars(
         }
     }
 
+    @android.annotation.SuppressLint("InlinedApi") // BEHAVIOR_DEFAULT is the API 30 swipe behavior renamed in API 31.
     fun resume() {
         if (!overlay) return
         if (Build.VERSION.SDK_INT >= 30) {
             if (hidden) window.insetsController?.run {
-                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                // Keep system Back available from either edge while the navigation bar is hidden.
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
                 hide(WindowInsets.Type.systemBars())
             }
         } else {
             val layout = legacyFlags or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            val immersive = if (window.decorView.legacyEdgeWidth() > 0)
+                View.SYSTEM_UI_FLAG_IMMERSIVE else View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             window.decorView.systemUiVisibility = if (!hidden) layout else layout or
-                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or immersive
         }
     }
 }
@@ -143,6 +161,9 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
     private var startY = 0f
     private var tracking = false
     private var tap = false
+    private var edge = 0
+    var interceptBack = false
+        private set
     private var fraction = 0f
     private var motion: ValueAnimator? = null
     var active = false
@@ -243,7 +264,11 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
     }
 
     fun enter(inherited: Boolean = false) {
-        if (active || !pane.s.active || !pane.previewing) return
+        if (!pane.s.active || !pane.previewing) return
+        if (active) {
+            pane.a.updateReadingLayout()
+            return
+        }
         active = true
         tap = false
         pane.readingChanged(true)
@@ -270,24 +295,47 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
     private fun onPage(event: MotionEvent) = pane.previewing && (active ||
         (event.y >= top.bottom + top.translationY && event.y < bottom.top + bottom.translationY))
 
+    // Android 10 and 11 can deliver an entire edge swipe to the app when the navigation bar
+    // is hidden. If System UI handles it instead, ACTION_CANCEL prevents a second Back.
+    private fun backEdge(event: MotionEvent): Int {
+        if (!active) return 0
+        val limit = pane.legacyEdgeWidth()
+        if (limit == 0) return 0
+        val origin = IntArray(2)
+        pane.getLocationInWindow(origin)
+        val x = event.x + origin[0]
+        return when {
+            x < limit -> 1
+            x >= pane.rootView.width - limit -> -1
+            else -> 0
+        }
+    }
+
     fun beforeTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                interceptBack = false
+                edge = backEdge(event)
                 tracking = onPage(event)
                 tap = tracking && active && exitOnTap
                 startX = event.x
                 startY = event.y
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (tracking) {
-                val moved = abs(event.x - startX) > slop || abs(event.y - startY) > slop
+                val dx = event.x - startX
+                val dy = abs(event.y - startY)
+                val moved = abs(dx) > slop || dy > slop
                 if (moved || event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()) {
                     tracking = false
                     tap = false
                     if (moved && event.actionMasked == MotionEvent.ACTION_MOVE &&
-                        event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) enter()
+                        event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
+                        interceptBack = edge * dx > 2 * dy
+                        if (!interceptBack) enter()
+                    }
                 }
             }
-            else -> { tracking = false; tap = false }
+            else -> { tracking = false; tap = false; interceptBack = false }
         }
     }
 
@@ -299,7 +347,13 @@ class ReadingMode(private val pane: Pane, val content: View, private val exitOnT
     fun claimed() { tap = false }
 
     fun afterTouch(event: MotionEvent) {
-        if (event.actionMasked == MotionEvent.ACTION_UP && tap) exit()
+        if (event.actionMasked != MotionEvent.ACTION_UP) return
+        if (interceptBack) {
+            interceptBack = false
+            val inward = edge * (event.x - startX)
+            if (inward >= pane.a.dp(56) && inward > 2 * abs(event.y - startY)) pane.a.back()
+            else pane.a.updateReadingLayout()
+        } else if (tap) exit()
     }
 
     companion object {

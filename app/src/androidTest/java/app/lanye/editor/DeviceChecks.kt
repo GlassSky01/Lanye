@@ -17,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import android.widget.ImageView
@@ -141,6 +142,31 @@ class DeviceChecks : Instrumentation() {
             dispatch(MotionEvent.ACTION_MOVE, 52, y - distance)
             dispatch(MotionEvent.ACTION_CANCEL, duration, y - distance)
         }
+    }
+
+    /** Feed a horizontal gesture to the page without invoking the host device's navigation. */
+    private fun swipePage(activity: MainActivity, left: Int, distance: Int, multi: Boolean = false) {
+        val down = SystemClock.uptimeMillis()
+        val properties = Array(2) { MotionEvent.PointerProperties().apply {
+            id = it
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        } }
+        val points = Array(2) { index -> MotionEvent.PointerCoords().apply {
+            x = activity.dp(left + index * 42).toFloat()
+            y = activity.window.decorView.height * .7f
+        } }
+        fun send(action: Int, elapsed: Long, count: Int = 1) {
+            val event = MotionEvent.obtain(down, down + elapsed, action, count, properties, points, 0, 0, 1f, 1f,
+                0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { check(activity.dispatchTouchEvent(event)) } finally { event.recycle() }
+        }
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        send(MotionEvent.ACTION_DOWN, 0)
+        if (multi) send(MotionEvent.ACTION_POINTER_DOWN or second, 15, 2)
+        points[0].x += activity.dp(distance).toFloat()
+        send(MotionEvent.ACTION_MOVE, 60, if (multi) 2 else 1)
+        if (multi) send(MotionEvent.ACTION_POINTER_UP or second, 90, 2)
+        send(MotionEvent.ACTION_UP, 120)
     }
 
     @Suppress("DEPRECATION")
@@ -302,6 +328,7 @@ class DeviceChecks : Instrumentation() {
         } finally { onUiThread { activity.finish() } }
     }
 
+    @Suppress("DEPRECATION")
     private fun readingLinks(activity: MainActivity,
                              waitFor: ((List<View>) -> Boolean, (List<View>) -> Unit) -> Unit) {
         val demos = Document.demos
@@ -355,8 +382,32 @@ class DeviceChecks : Instrumentation() {
                 source.subSequence(source.getSpanStart(it), source.getSpanEnd(it)).toString().trim() == "fun main() {"
             })
             report.appendLine("OK  Blue text link opens the anchored code line in clear reading")
+            val screen = activity.screen
+            swipePage(activity, 6, 24)
+            swipePage(activity, 48, 92)
+            swipePage(activity, 6, 108, multi = true)
+            check(activity.screen === screen && screen.where.immersive)
+            report.appendLine("OK  Short edge drag, in-page swipe and two-finger movement never navigate or show controls")
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            onUiThread {
+                val controller = requireNotNull(activity.window.insetsController)
+                val expected = if (Build.VERSION.SDK_INT >= 31) WindowInsetsController.BEHAVIOR_DEFAULT
+                    else WindowInsetsController.BEHAVIOR_SHOW_BARS_BY_SWIPE
+                check(controller.systemBarsBehavior == expected)
+                // The platform may reveal system bars while committing a native Back gesture.
+                controller.show(WindowInsets.Type.systemBars())
+            }
+            waitFor({ activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.statusBars()) }) {}
         }
         sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        if (Build.VERSION.SDK_INT >= 30) {
+            waitFor({
+                val insets = activity.window.decorView.rootWindowInsets
+                activity.screen.where.doc?.name == demos[0] && !insets.isVisible(WindowInsets.Type.statusBars()) &&
+                    !insets.isVisible(WindowInsets.Type.navigationBars())
+            }) { report.appendLine("OK  System Back remains available and the returning document hides system bars again") }
+        }
         reading(0) { views ->
             check(views.filterIsInstance<Reader>().single().scrollY == 84)
             tapLink(views, "阅读清单")
