@@ -19,7 +19,7 @@ class Grid(
     private val rowCount = 36
     private val colCount = 12
     private val body = a.column()
-    private val scroller = a.scroll(body)
+    private val scroller = a.scroll(body).apply { isFillViewport = false }
     private val horizontal = HorizontalScrollView(a)
     private val status = a.label("", 13, deep, true)
     private val previous = a.icon(R.drawable.ic_prev, "上一组行", blue) { firstRow -= rowCount; drawTable() }
@@ -50,7 +50,7 @@ class Grid(
         val endCol = minOf(firstCol + colCount, table.columns)
         previous.enabled(firstRow > 0)
         next.enabled(last < table.rows.size)
-        status.text = (firstRow + 1).toString() + "–" + last + " / " + table.rows.size + " 行  ·  " + table.columns + " 列"
+        status.text = a.getString(R.string.grid_status, firstRow + 1, last, table.rows.size, table.columns)
         status.contentDescription = status.text.toString() + "，跳转到单元格"
         val width = IntArray(endCol - firstCol) { index ->
             val longest = (firstRow until last).maxOfOrNull {

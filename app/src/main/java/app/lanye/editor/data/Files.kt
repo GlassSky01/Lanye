@@ -138,6 +138,7 @@ class Files(private val context: Context) {
         return fromTree.takeIf { DocumentsContract.getDocumentId(it.content) == id }
     }
 
+    @android.annotation.SuppressLint("SdCardPath") // Recognize legacy link text only. Access still uses a tree URI.
     fun link(doc: Document, path: String): Document {
         if (doc.sample) {
             val name = Links.resolve(emptyList(), path)?.singleOrNull()

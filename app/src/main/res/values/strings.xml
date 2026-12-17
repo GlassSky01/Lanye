@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">蓝页</string>
+    <string name="archive_size">%1$d 个文件　·　%2$s</string>
+    <string name="grid_status">%1$d–%2$d / %3$d 行　·　%4$d 列</string>
+    <string name="file_name">%1$s.%2$s</string>
+    <string name="pair">%1$s　·　%2$s</string>
+    <string name="media_error">%1$s　·　无法播放</string>
+    <string name="pages">%1$d / %2$d</string>
+    <string name="pdf_info">PDF　·　%1$s</string>
+    <string name="pdf_links">PDF　·　%1$s　·　本页有链接</string>
+    <string name="large_text">大文件 · 仅显示开头 512 KB · 只读</string>
+    <string name="cursor_status">行 %1$d　列 %2$d　　%3$s　　%4$s · %5$s</string>
+    <string name="zoom">%1$d%%</string>
+    <string name="decimal">%1$d</string>
 </resources>

@@ -1,13 +1,13 @@
 <resources>
     <color name="blue">#215FEC</color>
-    <style name="Theme.Lanye" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.Lanye" parent="LanyeBase" />
+    <style name="LanyeBase" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorPrimary">@color/blue</item>
         <item name="android:colorAccent">@color/blue</item>
         <item name="android:colorControlActivated">@color/blue</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:statusBarColor">#FFFFFF</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:navigationBarColor">#13243E</item>
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowBackground">#FFFFFF</item>
         <item name="android:windowNoTitle">true</item>

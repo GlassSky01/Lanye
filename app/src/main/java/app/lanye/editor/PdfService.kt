@@ -9,19 +9,39 @@ import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import app.lanye.editor.core.PdfArea
+import app.lanye.editor.core.PdfLinks
 import kotlin.math.*
 
 /** Isolated UID with no storage grants. Only the supplied file descriptors cross Binder. */
 class PdfService : Service() {
     private var renderer: PdfRenderer? = null
+    private var supplemental = emptyMap<Int, List<PdfArea>>()
     private val lock = Any()
     private val binder = object : IPdf.Stub() {
         override fun open(source: ParcelFileDescriptor): Int = synchronized(lock) {
             renderer?.close()
             renderer = null
+            supplemental = emptyMap()
             try {
+                // PdfRenderer takes ownership. Inspect the descriptor only before handing it off.
+                val size = source.statSize
+                val copy = if (size in 10L..PdfLinks.MAX_BYTES.toLong()) {
+                    runCatching {
+                        val data = ByteArray(size.toInt())
+                        var n = 0
+                        while (n < data.size) {
+                            val chunk = Os.pread(source.fileDescriptor, data, n, data.size - n, n.toLong())
+                            if (chunk <= 0) break
+                            n += chunk
+                        }
+                        data
+                    }.getOrNull()
+                } else null
                 val current = PdfRenderer(source)
                 renderer = current
+                if (copy != null) supplemental = PdfLinks.read(copy, current.pageCount)
                 current.pageCount
             } catch (_: SecurityException) {
                 source.close()
@@ -46,9 +66,7 @@ class PdfService : Service() {
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-                        if (Build.VERSION.SDK_INT >= 35) {
-                            runCatching { addLinks(page, response) }
-                        }
+                        addLinks(page, response)
                     } finally { bitmap.recycle() }
                 }
             }
@@ -56,7 +74,6 @@ class PdfService : Service() {
         }
     }
 
-    @android.annotation.TargetApi(35)
     private fun addLinks(page: PdfRenderer.Page, bundle: Bundle) {
         val urls = arrayListOf<String>()
         val bounds = arrayListOf<Float>()
@@ -70,8 +87,19 @@ class PdfService : Service() {
             bounds.add(rect.right / page.width)
             bounds.add(rect.bottom / page.height)
         }
-        for (link in page.linkContents) for (rect in link.bounds) add(link.uri.toString(), rect)
-        for (link in page.gotoLinks) for (rect in link.bounds) add("#page=" + (link.destination.pageNumber + 1), rect)
+        if (Build.VERSION.SDK_INT >= 35) {
+            runCatching {
+                for (link in page.linkContents) for (rect in link.bounds) add(link.uri.toString(), rect)
+            }
+            runCatching {
+                for (link in page.gotoLinks) for (rect in link.bounds) add("#page=" + (link.destination.pageNumber + 1), rect)
+            }
+        }
+        val nativeUrls = urls.toSet()
+        for (area in supplemental[page.index].orEmpty()) {
+            if (area.target !in nativeUrls) add(area.target, RectF(
+                area.left * page.width, area.top * page.height, area.right * page.width, area.bottom * page.height))
+        }
         bundle.putStringArrayList("links", urls)
         bundle.putFloatArray("bounds", bounds.toFloatArray())
     }

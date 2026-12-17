@@ -116,7 +116,7 @@ class MediaPane(s: DocumentScreen, private val type: Kind) : Pane(s) {
                 elapsed.text = time(start)
             }
             duration.text = time(player.duration)
-            detail.text = type.title + "  ·  " + formatBytes(doc.size)
+            detail.text = a.getString(R.string.pair, type.title, formatBytes(doc.size))
             if (video) adjustVideo()
         }
         val file = doc
@@ -174,7 +174,7 @@ class MediaPane(s: DocumentScreen, private val type: Kind) : Pane(s) {
         if (failureShown || stopped) return
         failureShown = true
         ready = false
-        detail.text = type.title + "  ·  无法播放"
+        detail.text = a.getString(R.string.media_error, type.title)
         failure("此设备不支持该媒体编码，或文件已损坏。")
     }
 

@@ -159,7 +159,7 @@ fun MainActivity.typography(onApply: () -> Unit) {
         fun change(n: Int) {
             current = n.coerceIn(range)
             changed(current)
-            number.text = current.toString()
+            number.text = getString(R.string.decimal, current)
         }
         r.put(label(title, 16), 0, wrap, 1f, left = 4)
         r.put(icon(R.drawable.ic_minus, "减小" + title, blue) { change(current - 1) }, 48, 48)

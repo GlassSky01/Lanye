@@ -91,7 +91,7 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
         previous.enabled(false)
         next.enabled(false)
         state.visibility = VISIBLE
-        indicator.text = (number + 1).toString() + " / $count"
+        indicator.text = a.getString(R.string.pages, number + 1, count)
         s.work({
             val temp = File.createTempFile("read-", ".tmp", a.cacheDir)
             try {
@@ -110,7 +110,7 @@ class PdfPane(s: DocumentScreen) : Pane(s) {
             previous.enabled(index > 0)
             next.enabled(index < count - 1)
             val n = latest.getStringArrayList("links")?.size ?: 0
-            detail.text = "PDF  ·  " + formatBytes(doc.size) + if (n > 0) "  ·  本页有链接" else ""
+            detail.text = a.getString(if (n > 0) R.string.pdf_links else R.string.pdf_info, formatBytes(doc.size))
         }
     }
 

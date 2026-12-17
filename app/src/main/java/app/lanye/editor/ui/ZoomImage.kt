@@ -75,6 +75,7 @@ class ZoomImage(context: Context) : ImageView(context) {
         isFocusable = true
     }
 
+    @SuppressLint("ClickableViewAccessibility") // performClick is dispatched on confirmed single taps.
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scale.onTouchEvent(event)
         gestures.onTouchEvent(event)
@@ -158,10 +159,10 @@ class ImagePane(s: DocumentScreen) : Pane(s) {
             drawable to dimensions
         }, { failure(it.friendly()) }) { (draw, size) ->
             removeView(state)
-            detail.text = size + "  ·  " + formatBytes(file.size)
+            detail.text = a.getString(R.string.pair, size, formatBytes(file.size))
             image.contentDescription = file.name + "，双击或双指缩放"
             image.setBackgroundColor(pale)
-            image.scaled = { amount.text = "$it%" }
+            image.scaled = { amount.text = a.getString(R.string.zoom, it) }
             image.display(draw)
             put(image, fill, 0, 1f)
             (draw as? Animatable)?.start()

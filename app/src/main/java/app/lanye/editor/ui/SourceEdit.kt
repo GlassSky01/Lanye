@@ -8,7 +8,6 @@ import android.text.*
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -27,6 +26,7 @@ class SourceEdit(context: Context) : EditText(context) {
     private var gutter = 0
     private var numbers = false
     private var index: LineIndex? = null
+    private var revealVersion = 0
     val lines get() = index ?: LineIndex(text).also { index = it }
     var cursorChanged: (() -> Unit)? = null
     var historyMove: ((Boolean) -> Unit)? = null
@@ -35,7 +35,7 @@ class SourceEdit(context: Context) : EditText(context) {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        if (Build.VERSION.SDK_INT >= 29) importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO
+        if (Build.VERSION.SDK_INT >= 30) importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO
         isSaveEnabled = false
         gravity = Gravity.TOP or Gravity.START
         background = null
@@ -46,11 +46,8 @@ class SourceEdit(context: Context) : EditText(context) {
         setHintTextColor(muted)
         highlightColor = 0x553D84FF
         includeFontPadding = true
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         setLineSpacing(context.dp(5f), 1f)
-        setOnLongClickListener { false }
-        setAutofillHints(null)
     }
 
     fun style(prefs: Library, kind: Kind) {
@@ -68,7 +65,7 @@ class SourceEdit(context: Context) : EditText(context) {
         invalidate()
     }
 
-    fun resetLines() { index = null }
+    fun resetLines() { index = null; revealVersion++ }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
@@ -129,13 +126,18 @@ class SourceEdit(context: Context) : EditText(context) {
     fun reveal(start: Int, end: Int = start) {
         val from = start.coerceIn(0, length())
         val to = end.coerceIn(from, length())
+        val version = ++revealVersion
         setSelection(from, to)
         post {
+            // A pending reveal must never use an offset from a previous text revision.
+            if (version != revealVersion || !isAttachedToWindow || !isShown || selectionStart != from ||
+                selectionEnd != to || to > length()) return@post
             val l = layout ?: return@post
+            if (l.lineCount < 1 || l.getLineEnd(l.lineCount - 1) < to) return@post
             val y = l.getLineTop(l.getLineForOffset(from))
             val max = maxOf(0, l.height + paddingBottom + paddingTop - height)
             scrollTo(scrollX, (y - height / 4).coerceIn(0, max))
-            bringPointIntoView(to)
+            if (!isLayoutRequested) bringPointIntoView(to)
         }
     }
 }

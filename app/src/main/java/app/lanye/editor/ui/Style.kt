@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -147,10 +146,10 @@ fun Context.input(hintText: String, text: String = "", multi: Boolean = false) =
     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
         if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
+    minHeight = dp(48)
     if (multi) { minLines = 3; maxLines = 9; gravity = Gravity.TOP }
     else setSingleLine()
     background = shape(pale, 10, rule)
-    minHeight = dp(48)
     pad(12, 11)
     setSelection(text.length)
 }

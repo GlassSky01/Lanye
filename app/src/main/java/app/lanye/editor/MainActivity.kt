@@ -69,6 +69,7 @@ class MainActivity : Activity() {
         container = FrameLayout(this)
         container.setBackgroundColor(white)
         if (Build.VERSION.SDK_INT >= 30) {
+            @Suppress("DEPRECATION")
             window.setDecorFitsSystemWindows(false)
             @Suppress("DEPRECATION")
             window.statusBarColor = Color.TRANSPARENT
@@ -210,7 +211,7 @@ class MainActivity : Activity() {
                 val tag = label(name, 13, secondary, align = Gravity.CENTER)
                 tag.setOnClickListener {
                     val base = field.text.toString().substringBeforeLast('.').ifBlank { "未命名" }
-                    field.setText("$base.$ext")
+                    field.setText(getString(R.string.file_name, base, ext))
                     field.setSelection(0, base.length)
                 }
                 tags.add(tag)

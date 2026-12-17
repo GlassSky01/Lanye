@@ -40,7 +40,7 @@ class ArchivePane(s: DocumentScreen) : Pane(s) {
             { failure(it.friendly()) }) { entries ->
             removeView(loading)
             all = entries
-            detail.text = entries.size.toString() + " 个文件  ·  " + formatBytes(file.size)
+            detail.text = a.getString(R.string.archive_size, entries.size, formatBytes(file.size))
             val field = a.input("查找压缩包内的文件", where.query)
             field.changed { where.query = it; filter() }
             put(field, fill, left = 16, right = 16, top = 12, bottom = 8)

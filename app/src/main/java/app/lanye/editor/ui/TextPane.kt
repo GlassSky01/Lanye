@@ -69,9 +69,9 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             edit.style(prefs, kind)
             edit.cursorChanged = { updatePosition() }
             stage.addView(edit, FrameLayout.LayoutParams(fill, fill))
-            status.text = "大文件 · 仅显示开头 512 KB · 只读"
+            status.setText(R.string.large_text)
             status.setOnClickListener(null)
-            detail.text = format.title + "  ·  " + formatBytes(doc.size)
+            detail.text = a.getString(R.string.pair, format.title, formatBytes(doc.size))
             strip.put(a.button("阅读设置") { a.typography { edit.style(prefs, kind) } }, 0, 48, 1f, left = 12, right = 6)
             strip.put(a.button("其他应用打开") { a.openWith(doc) }, 0, 48, 1f, left = 6, right = 12)
             return
@@ -143,7 +143,8 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
             else -> format.title
         }
         detail.setTextColor(if (dirty) deep else muted)
-        detail.text = (if (kind == Kind.CODE) doc.name.ext().uppercase().ifBlank { "代码" } else kind.title) + "  ·  " + state
+        detail.text = a.getString(R.string.pair,
+            if (kind == Kind.CODE) doc.name.ext().uppercase().ifBlank { "代码" } else kind.title, state)
         undo.enabled(history.canUndo && !saving)
         redo.enabled(history.canRedo && !saving)
         saveButton.enabled(!saving)
@@ -156,7 +157,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         val column = cursor - edit.lines.offset(number) + 1
         val selection = kotlin.math.abs(edit.selectionEnd - edit.selectionStart)
         val count = if (selection > 0) "已选 $selection" else edit.length().toString() + " 字符"
-        status.text = "行 $number   列 $column     $count     " + format.title + "  ·  " + format.linesTitle
+        status.text = a.getString(R.string.cursor_status, number, column, count, format.title, format.linesTitle)
     }
 
     private fun paintTokens() {
