@@ -29,6 +29,15 @@ function Assert-LanyeCommand([string] $Step) {
     if ($LASTEXITCODE -ne 0) { throw "$Step failed ($LASTEXITCODE)" }
 }
 
+function Get-LanyeSigner([string] $Path) {
+    $report = & java -jar $signer verify --print-certs $Path
+    Assert-LanyeCommand 'Verify signing identity'
+    if (($report -join "`n") -notmatch '(?im)^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})\s*$') {
+        throw 'Unable to determine the APK signer.'
+    }
+    $Matches[1]
+}
+
 Push-Location $root
 try {
     $env:ANDROID_HOME = $Sdk
@@ -76,6 +85,11 @@ try {
     & $align -c -P 16 4 $staged
     Assert-LanyeCommand 'Verify alignment'
 
+    $previous = Get-ChildItem -LiteralPath $dist -File -Filter 'Lanye-*.apk' |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    if ($previous -and (Get-LanyeSigner $previous.FullName) -ne (Get-LanyeSigner $staged)) {
+        throw 'Signing certificate differs from the last release. Restore the original key before publishing an update.'
+    }
     $apk = Join-Path $dist "Lanye-$version.apk"
     Copy-Item -LiteralPath $staged -Destination $apk -Force
     $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
