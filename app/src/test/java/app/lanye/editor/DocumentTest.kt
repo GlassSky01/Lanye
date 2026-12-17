@@ -9,6 +9,39 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class DocumentTest {
+    @Test fun logPagesPreferCompleteLinesAndPreserveInlineBom() {
+        val source = "2026-12-01 阅读日志\n".repeat(40)
+        for (charset in listOf("GB18030", "UTF-8", "UTF-16LE", "UTF-16BE")) {
+            for (eol in Eol.entries) {
+                val bytes = TextCodec.encode(source, TextFormat(charset, false, eol))
+                val first = TextPages.decode(bytes, charset = charset, pageBytes = 163)
+                assertTrue(first.content.text.endsWith("\n"))
+                val next = TextPages.read(ByteArrayInputStream(bytes), first.next!!, charset, 163)
+                assertTrue(next.content.text.startsWith("2026-12-01"))
+            }
+        }
+        val bytes = ("1234567\n\ufeff新段").toByteArray()
+        val second = TextPages.read(ByteArrayInputStream(bytes), 8, "UTF-8", 16)
+        assertEquals("\ufeff新段", second.content.text)
+    }
+
+    @Test fun pageBoundariesPreserveEveryCharacterAndNewline() {
+        val source = ("蓝页 / 阅读\n文本内容\nabcdefghij\n").repeat(12)
+        for (charset in listOf("GB18030", "UTF-8", "UTF-16LE", "UTF-16BE")) {
+            val expected = TextCodec.encode(source, TextFormat(charset, charset.startsWith("UTF"), Eol.CRLF))
+            for (limit in 11..25) {
+                val joined = StringBuilder()
+                var offset = 0L
+                do {
+                    val page = TextPages.read(ByteArrayInputStream(expected), offset, charset, limit)
+                    joined.append(page.content.text)
+                    offset = page.next ?: break
+                    assertTrue(offset > page.start)
+                } while (true)
+                assertEquals("$charset / $limit", source, joined.toString())
+            }
+        }
+    }
     @Test fun conventionalPdfLinksHaveCorrectScreenCoordinates() {
         val links = PdfLinks.read(Fixture.testPdf(), 2).getValue(0)
         assertEquals(4, links.size)

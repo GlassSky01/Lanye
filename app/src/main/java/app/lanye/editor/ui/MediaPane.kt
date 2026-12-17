@@ -18,6 +18,9 @@ class MediaPane(s: DocumentScreen, private val type: Kind) : Pane(s) {
     private val video = type == Kind.VIDEO
     private val player = MediaPlayer()
     private val stage = FrameLayout(a)
+    private val controls = a.column().apply { pad(20, 6, 20, 14) }
+    private var fullscreen = false
+    private val shrink = a.icon(R.drawable.ic_fullscreen, "退出全屏", white) { full(false) }
     private val surface = SurfaceView(a)
     private val scrub = SeekBar(a)
     private val elapsed = a.label("0:00", 13, secondary)
@@ -45,12 +48,16 @@ class MediaPane(s: DocumentScreen, private val type: Kind) : Pane(s) {
     }
 
     override fun start() {
-        header(type.title + "  ·  正在读取")
-        val controls = a.column().apply { pad(20, 6, 20, 14) }
+        header(type.title + "  ·  正在读取", if (video) listOf(
+            Action(R.drawable.ic_fullscreen, "全屏") { if (ready) full(true) }
+        ) else emptyList())
         stage.setBackgroundColor(if (video) android.graphics.Color.BLACK else pale)
         put(stage, fill, 0, 1f)
         if (video) {
             stage.addView(surface, FrameLayout.LayoutParams(fill, fill, Gravity.CENTER))
+            shrink.visibility = GONE
+            shrink.tap(0x55000000, 24) { full(false) }
+            stage.addView(shrink, FrameLayout.LayoutParams(a.dp(48), a.dp(48), Gravity.END or Gravity.TOP))
             surface.holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) { if (!stopped) player.setDisplay(holder) }
                 override fun surfaceDestroyed(holder: SurfaceHolder) { if (!stopped) player.setDisplay(null) }
@@ -147,6 +154,27 @@ class MediaPane(s: DocumentScreen, private val type: Kind) : Pane(s) {
         }
     }
 
+    private fun full(enter: Boolean) {
+        fullscreen = enter
+        bar.visibility = if (enter) GONE else VISIBLE
+        controls.visibility = if (enter) GONE else VISIBLE
+        shrink.visibility = if (enter) VISIBLE else GONE
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            a.window.insetsController?.apply {
+                if (enter) {
+                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsets.Type.systemBars())
+                } else show(WindowInsets.Type.systemBars())
+            }
+        }
+    }
+
+    override fun back(): Boolean {
+        if (!fullscreen) return false
+        full(false)
+        return true
+    }
+
     private fun toggle() {
         if (!ready) return
         if (player.isPlaying) { pause(); return }
@@ -172,6 +200,7 @@ class MediaPane(s: DocumentScreen, private val type: Kind) : Pane(s) {
 
     private fun fail() {
         if (failureShown || stopped) return
+        if (fullscreen) full(false)
         failureShown = true
         ready = false
         detail.text = a.getString(R.string.media_error, type.title)
@@ -196,6 +225,7 @@ class MediaPane(s: DocumentScreen, private val type: Kind) : Pane(s) {
     }
     override fun stop() {
         if (stopped) return
+        if (fullscreen) full(false)
         pause()
         ready = false
         synchronized(player) { stopped = true; player.release() }

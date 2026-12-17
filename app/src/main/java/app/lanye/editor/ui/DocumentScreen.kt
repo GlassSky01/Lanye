@@ -13,8 +13,7 @@ import app.lanye.editor.data.*
 data class TextSource(
     val decoded: Decoded,
     val hash: String?,
-    val draft: Draft? = null,
-    val partial: Boolean = false
+    val draft: Draft? = null
 )
 
 class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
@@ -37,9 +36,14 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
                 else -> current.kind
             }
         }, { error(it) }) { source ->
+            val last = library.lookup(current)
+            if (where.pos < 0 && where.anchor.isEmpty() && where.preview == null && draftId.isEmpty()) {
+                where.preview = last?.preview
+            }
             val kind = (source as? Kind) ?: current.kind
             val page = when {
                 source is TextSource -> TextPane(this, source)
+                source is TextPage -> LargePane(this, source)
                 kind == Kind.ARCHIVE -> ArchivePane(this)
                 kind == Kind.OFFICE || kind == Kind.BOOK -> OfficePane(this)
                 kind == Kind.IMAGE -> ImagePane(this)
@@ -47,7 +51,7 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
                 kind == Kind.PDF -> PdfPane(this)
                 else -> BinaryPane(this)
             }
-            if (where.pos < 0) where.pos = library.lookup(current)?.position ?: 0
+            if (where.pos < 0) where.pos = if (where.preview == last?.preview) last?.position ?: 0 else 0
             if (where.anchor.isNotEmpty()) where.pos = 0
             if (source is TextSource && source.draft != null) where.pos = source.draft.position
             library.opened(current)
@@ -68,13 +72,12 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
     }
 
     private fun readText(current: Document): Any {
-        val bytes = files.prefix(current, TextCodec.EDIT_BYTES + 1)
+        val cap = if (current.size > TextCodec.EDIT_BYTES) TextPages.BYTES else TextCodec.EDIT_BYTES
+        val bytes = files.prefix(current, cap + 1)
         Formats.signature(bytes)?.let { return it }
-        val partial = bytes.size > TextCodec.EDIT_BYTES
         return try {
-            val data = if (partial) bytes.copyOf(512 * 1024) else bytes
-            val decoded = TextCodec.decode(data, partial = partial)
-            TextSource(decoded, if (partial) null else TextCodec.hash(bytes), partial = partial)
+            if (bytes.size > cap) TextPages.decode(bytes)
+            else TextSource(TextCodec.decode(bytes), TextCodec.hash(bytes))
         } catch (_: BinaryFile) { Kind.BINARY }
     }
 
@@ -86,7 +89,7 @@ class DocumentScreen(a: MainActivity, where: Place) : Screen(a, where) {
 
     override fun checkpoint() {
         pane?.checkpoint()
-        if (where.pos >= 0) library.position(doc, where.pos)
+        if (where.pos >= 0) library.position(doc, where.pos, where.preview)
     }
     override fun back() = pane?.back() ?: false
     override fun leave(next: () -> Unit) { pane?.leave(next) ?: next() }

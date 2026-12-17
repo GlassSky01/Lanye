@@ -1,7 +1,7 @@
 package app.lanye.editor.ui
 
 import android.app.AlertDialog
-import android.graphics.Typeface
+import android.os.Build
 import android.os.SystemClock
 import android.text.*
 import android.view.*
@@ -22,6 +22,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     private val redo = a.icon(R.drawable.ic_redo, "重做") { move(true) }
     private val saveButton = a.icon(R.drawable.ic_save, "保存", blue) { save() }
     private val history = History()
+    private val quickKeys = QuickKeys(a, edit, history)
     private val draftId = source.draft?.id ?: TextCodec.hash(UUID.randomUUID().toString().toByteArray())
     private var original = if (source.draft == null) source.decoded.text else null
     private var savedFormat: TextFormat? = if (source.draft == null) source.decoded.format else null
@@ -31,7 +32,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     private var saving = false
     private var discarded = false
     private var dirty = source.draft != null
-    private var preview = !source.partial && (where.preview ?: doc.kind.previewFirst)
+    private var preview = where.preview ?: doc.kind.previewFirst
     private var reader: Reader? = null
     private var grid: Grid? = null
     private var previewTask: Future<*>? = null
@@ -44,38 +45,24 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     private val colorize = Runnable { paintTokens() }
     private val updateDraft = Runnable { queueDraft() }
     private val position = Runnable { updatePosition() }
-    private var lastChange = 0L
     private var showSaveTime = false
     private val isTable get() = doc.kind == Kind.TABLE
-    private val isStructured get() = doc.kind == Kind.CODE || doc.kind == Kind.JSON
     private val kind get() = doc.kind
 
     override fun start() {
         val find = Action(R.drawable.ic_search, "查找和替换") { find() }
-        header("", if (source.partial) emptyList() else listOf(find))
-        if (!source.partial) bar.addView(saveButton, bar.childCount - 1, LayoutParams(a.dp(48), a.dp(48)))
+        header("", listOf(find))
+        bar.addView(saveButton, bar.childCount - 1, LayoutParams(a.dp(48), a.dp(48)))
         put(search, fill)
-        search.visibility = GONE
+        search.dismiss()
         put(stage, fill, 0, 1f)
         status.tap(pale, radius = 0) { goLine() }
         status.pad(16, 0)
         put(status, fill, 30)
+        put(quickKeys, fill, 44)
+        quickKeys.visibility = GONE
         divider()
         put(strip, fill, 56)
-        if (source.partial) {
-            edit.setText(source.decoded.text)
-            edit.keyListener = null
-            edit.setTextIsSelectable(true)
-            edit.style(prefs, kind)
-            edit.cursorChanged = { updatePosition() }
-            stage.addView(edit, FrameLayout.LayoutParams(fill, fill))
-            status.setText(R.string.large_text)
-            status.setOnClickListener(null)
-            detail.text = a.getString(R.string.pair, format.title, formatBytes(doc.size))
-            strip.put(a.button("阅读设置") { a.typography { edit.style(prefs, kind) } }, 0, 48, 1f, left = 12, right = 6)
-            strip.put(a.button("其他应用打开") { a.openWith(doc) }, 0, 48, 1f, left = 6, right = 12)
-            return
-        }
         edit.hint = "开始输入…"
         edit.setText(source.decoded.text, TextView.BufferType.EDITABLE)
         edit.style(prefs, kind)
@@ -151,7 +138,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     private fun updatePosition() {
-        if (preview || source.partial || !s.active) return
+        if (preview || !s.active) return
         val cursor = edit.selectionStart.coerceAtLeast(0)
         val number = edit.lines.number(cursor)
         val column = cursor - edit.lines.offset(number) + 1
@@ -177,7 +164,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     private fun queueDraft() {
-        if (source.partial || discarded || !prefs.drafts) return
+        if (discarded || !prefs.drafts) return
         if (!dirty) {
             if (where.draft.isNotEmpty()) {
                 a.drafts.delete(draftId)
@@ -205,7 +192,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         grid = null
         while (stage.childCount > 1) stage.removeViewAt(1)
         edit.visibility = if (preview) GONE else VISIBLE
-        status.visibility = if (preview) GONE else VISIBLE
+        adjustKeyboard()
         renderStrip()
         updateBar()
         if (!preview) {
@@ -216,7 +203,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         }
         edit.hideKeyboard()
         edit.clearFocus()
-        search.visibility = GONE
+        search.dismiss()
         val data = edit.text.toString()
         val type = kind
         val ext = doc.name.ext()
@@ -302,6 +289,23 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
         strip.put(a.icon(R.drawable.ic_font, "阅读与编辑设置") { typography() }, 46, 48)
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        post { if (s.active) adjustKeyboard() }
+    }
+
+    private fun adjustKeyboard() {
+        val ime = if (Build.VERSION.SDK_INT >= 30) {
+            rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        } else height > 0 && rootView.height - height > a.dp(140)
+        val compact = ime && height in 1..a.dp(290)
+        val keys = !compact && ime && !preview && search.visibility != VISIBLE && kind != Kind.TEXT
+        if (keys) quickKeys.bind(kind)
+        quickKeys.visibility = if (keys) VISIBLE else GONE
+        status.visibility = if (preview || compact || keys || search.visibility == VISIBLE) GONE else VISIBLE
+        strip.visibility = if (compact && !preview) GONE else VISIBLE
+    }
+
     private fun typography() {
         a.typography { if (s.active) renderMode() }
     }
@@ -319,16 +323,17 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     private fun find(replace: Boolean = false) {
-        if (source.partial) return
         if (preview) { preview = false; renderMode() }
         search.begin(replace)
+        adjustKeyboard()
     }
 
     private fun closeSearch() {
-        search.visibility = GONE
+        search.dismiss()
         search.hideKeyboard()
         edit.requestFocus()
         edit.setSelection(edit.selectionEnd.coerceAtLeast(0))
+        adjustKeyboard()
     }
 
     private fun goLine() {
@@ -427,10 +432,21 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     override fun menu() {
-        if (source.partial) { a.sheet(doc.name, commonActions()); return }
         val options = buildList {
             add(Action(R.drawable.ic_save, "另存为", "在系统文件选择器中选择名称和位置") { save(true) })
             add(Action(R.drawable.ic_search_replace, "查找与替换") { find(true) })
+            add(Action(R.drawable.ic_copy, "复制全部文本", "复制当前源码到系统剪贴板") {
+                if (edit.length() > 150_000) a.alert("内容太长", "请选中需要的片段再复制，或另存为文件。")
+                else {
+                    val clip = android.content.ClipData.newPlainText("蓝页", edit.text.toString())
+                    if (Build.VERSION.SDK_INT >= 33) clip.description.extras = android.os.PersistableBundle().apply {
+                        putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                    runCatching { a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip) }
+                        .onSuccess { if (Build.VERSION.SDK_INT < 33) a.toast("已复制文本") }
+                        .onFailure { a.toast("无法复制，请选中较短的片段。") }
+                }
+            })
             if (kind == Kind.JSON) add(Action(R.drawable.ic_format, "JSON 工具") { jsonTools() })
             if (isTable && preview) add(Action(R.drawable.ic_table, "表格操作") { grid?.options() })
             add(Action(R.drawable.ic_list, "跳转到行", edit.lines.count.toString() + " 行") { goLine() })
@@ -484,7 +500,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     private fun save(copy: Boolean = false, after: (() -> Unit)? = null) {
-        if (saving || source.partial) return
+        if (saving) return
         if (!copy && !dirty && doc.canOverwrite) {
             a.toast("没有待保存的修改")
             after?.invoke()
@@ -551,7 +567,7 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
 
     override fun leave(next: () -> Unit) {
         if (saving) { a.toast("正在保存，请稍候"); return }
-        if (!dirty || source.partial) { next(); return }
+        if (!dirty) { next(); return }
         AlertDialog.Builder(a).setTitle("保存修改？")
             .setMessage("「" + doc.name + "」还有未保存的修改。")
             .setPositiveButton(if (doc.canOverwrite) "保存" else "另存为") { _, _ -> save(after = next) }
@@ -580,7 +596,6 @@ class TextPane(s: DocumentScreen, private val source: TextSource) : Pane(s) {
     }
 
     override fun shortcut(key: KeyEvent): Boolean {
-        if (source.partial) return false
         when (key.keyCode) {
             KeyEvent.KEYCODE_S -> save(key.isShiftPressed)
             KeyEvent.KEYCODE_Z -> move(key.isShiftPressed)

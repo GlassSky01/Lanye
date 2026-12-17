@@ -2,8 +2,6 @@ package app.lanye.editor.ui
 
 import android.app.AlertDialog
 import android.content.Intent
-import android.net.Uri
-import android.text.format.DateUtils
 import android.view.Gravity
 import android.widget.*
 import app.lanye.editor.BuildConfig
@@ -94,7 +92,7 @@ fun MainActivity.settings(refresh: () -> Unit) {
             Action(R.drawable.ic_trash, "删除全部草稿", "无法恢复，原文件不受影响", red) {
                 confirm("删除全部草稿？", "这些未保存的修改将丢失。", "删除") {
                     drafts.clear()
-                    screen.postDelayed({ refresh() }, 250)
+                    refresh()
                 }
             },
             Action(R.drawable.ic_shield, "释放所有文件授权", "同时清除最近记录、收藏和授权文件夹", red) {

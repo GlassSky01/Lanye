@@ -54,8 +54,8 @@ object TextCodec {
         }
     }
 
-    fun decode(bytes: ByteArray, forced: String? = null, partial: Boolean = false): Decoded {
-        val marker = bom.entries.firstOrNull { (_, seq) ->
+    fun decode(bytes: ByteArray, forced: String? = null, partial: Boolean = false, atStart: Boolean = true): Decoded {
+        val marker = if (!atStart) null else bom.entries.firstOrNull { (_, seq) ->
             bytes.size >= seq.size && seq.indices.all { seq[it] == bytes[it] }
         }
         val candidates = when {

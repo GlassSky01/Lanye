@@ -1,10 +1,7 @@
 package app.lanye.editor.ui
 
 import android.app.AlertDialog
-import android.graphics.Typeface
-import android.text.TextUtils
 import android.view.Gravity
-import android.view.View
 import android.widget.*
 import app.lanye.editor.MainActivity
 import app.lanye.editor.R

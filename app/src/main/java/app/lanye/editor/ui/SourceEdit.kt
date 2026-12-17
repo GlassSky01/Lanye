@@ -60,7 +60,7 @@ class SourceEdit(context: Context) : EditText(context) {
         gutterPaint.textSize = textSize * .76f
         setHorizontallyScrolling(!prefs.wrap && kind != Kind.TEXT && !longText)
         gutter = if (numbers) context.dp(20) + gutterPaint.measureText("0".repeat(maxOf(2, lines.count.toString().length))).toInt() else 0
-        setPadding(gutter + context.dp(if (numbers) 12 else 20), context.dp(16), context.dp(16), context.dp(86))
+        setPadding(gutter + context.dp(if (numbers) 12 else 20), context.dp(16), context.dp(16), context.dp(20))
         scrollTo(0, scrollY)
         invalidate()
     }
@@ -136,7 +136,9 @@ class SourceEdit(context: Context) : EditText(context) {
             if (l.lineCount < 1 || l.getLineEnd(l.lineCount - 1) < to) return@post
             val y = l.getLineTop(l.getLineForOffset(from))
             val max = maxOf(0, l.height + paddingBottom + paddingTop - height)
-            scrollTo(scrollX, (y - height / 4).coerceIn(0, max))
+            val bottom = l.getLineBottom(l.getLineForOffset(to))
+            val alreadyVisible = y >= scrollY && bottom <= scrollY + height - paddingTop - paddingBottom
+            if (!alreadyVisible || max == 0) scrollTo(scrollX, (y - height / 4).coerceIn(0, max))
             if (!isLayoutRequested) bringPointIntoView(to)
         }
     }

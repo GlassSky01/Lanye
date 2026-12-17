@@ -1,9 +1,6 @@
 package app.lanye.editor.ui
 
 import android.app.AlertDialog
-import android.content.res.ColorStateList
-import android.graphics.Typeface
-import android.text.format.DateUtils
 import android.view.*
 import android.widget.*
 import app.lanye.editor.MainActivity
@@ -11,6 +8,20 @@ import app.lanye.editor.Place
 import app.lanye.editor.R
 import app.lanye.editor.core.*
 import app.lanye.editor.data.*
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun recentTime(time: Long): String {
+    val minutes = (System.currentTimeMillis() - time).coerceAtLeast(0L) / 60_000
+    return when {
+        minutes < 1 -> "刚刚"
+        minutes < 60 -> "${minutes} 分钟前"
+        minutes < 24 * 60 -> "${minutes / 60} 小时前"
+        minutes < 7 * 24 * 60 -> "${minutes / 1440} 天前"
+        else -> SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(time))
+    }
+}
 
 class HomeScreen(a: MainActivity, where: Place) : Screen(a, where) {
     private val head = a.row()
@@ -186,8 +197,7 @@ class HomeScreen(a: MainActivity, where: Place) : Screen(a, where) {
         } else {
             for ((i, item) in sorted.withIndex()) {
                 val doc = item.doc
-                val whenText = DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(),
-                    DateUtils.MINUTE_IN_MILLIS).toString()
+                val whenText = recentTime(item.time)
                 val sub = if (doc.folder) "已授权文件夹" else listOf(doc.kind.title, formatBytes(doc.size), whenText).joinToString("  ·  ")
                 val row = a.fileRow(doc, sub, item.favorite, { contextMenu(item) }) { a.open(doc) }
                 feed.put(row, fill)

@@ -11,9 +11,11 @@ import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
-data class Recent(val doc: Document, val time: Long, val favorite: Boolean, val position: Int = 0)
+data class Recent(val doc: Document, val time: Long, val favorite: Boolean, val position: Int = 0,
+                  val preview: Boolean? = null)
 
 class Library(context: Context, private val files: Files) {
     private val store = context.getSharedPreferences("library", Context.MODE_PRIVATE)
@@ -58,7 +60,8 @@ class Library(context: Context, private val files: Files) {
             val history = JSONArray(store.getString("recent", "[]"))
             for (i in 0 until history.length()) {
                 val o = history.getJSONObject(i)
-                items.add(Recent(Document.parse(o), o.optLong("time"), o.optBoolean("favorite"), o.optInt("position")))
+                items.add(Recent(Document.parse(o), o.optLong("time"), o.optBoolean("favorite"), o.optInt("position"),
+                    if (o.has("preview")) o.getBoolean("preview") else null))
             }
             val trees = JSONArray(store.getString("trees", "[]"))
             for (i in 0 until trees.length()) dirs.add(Document.parse(trees.getJSONObject(i)))
@@ -68,7 +71,7 @@ class Library(context: Context, private val files: Files) {
     private fun save() {
         val history = JSONArray()
         for (item in items) history.put(item.doc.json().put("time", item.time)
-            .put("favorite", item.favorite).put("position", item.position))
+            .put("favorite", item.favorite).put("position", item.position).put("preview", item.preview))
         val trees = JSONArray()
         dirs.forEach { trees.put(it.json()) }
         store.edit().putString("recent", history.toString()).putString("trees", trees.toString()).apply()
@@ -98,7 +101,7 @@ class Library(context: Context, private val files: Files) {
         val old = lookup(doc)
         val star = favorite ?: old?.favorite ?: false
         items.removeAll { it.doc.id == doc.id }
-        if (remember || star) items.add(0, Recent(doc, System.currentTimeMillis(), star, old?.position ?: 0))
+        if (remember || star) items.add(0, Recent(doc, System.currentTimeMillis(), star, old?.position ?: 0, old?.preview))
         while (items.count { !it.favorite } > 40) {
             val last = items.removeAt(items.indexOfLast { !it.favorite })
             releaseUnused(last.doc)
@@ -106,10 +109,10 @@ class Library(context: Context, private val files: Files) {
         save()
     }
 
-    fun position(doc: Document, offset: Int) {
+    fun position(doc: Document, offset: Int, preview: Boolean?) {
         if (!remember) return
         val index = items.indexOfFirst { it.doc.id == doc.id }
-        if (index >= 0) { items[index] = items[index].copy(position = offset); save() }
+        if (index >= 0) { items[index] = items[index].copy(position = offset, preview = preview); save() }
     }
 
     fun remove(doc: Document) {
@@ -121,7 +124,7 @@ class Library(context: Context, private val files: Files) {
     fun clearHistory() {
         val removed = items.filterNot { it.favorite }
         items.removeAll { !it.favorite }
-        items.replaceAll { it.copy(position = 0) }
+        items.replaceAll { it.copy(position = 0, preview = null) }
         removed.forEach { releaseUnused(it.doc) }
         save()
     }
@@ -173,14 +176,22 @@ class Drafts(context: Context) {
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }
 
-    fun list() = root.listFiles().orEmpty().filter { it.name.matches(Regex("[a-f0-9]{64}")) }
-        .sortedByDescending { it.lastModified() }.mapNotNull { f ->
-            runCatching {
-                file(f.name).openRead().use { f.name to Document.parse(DataInputStream(it).header()) }
-            }.getOrNull()
-        }
+    // Called from a screen worker. Reads must observe earlier writes and removals, including
+    // AtomicFile's temporary rename, so all disk access goes through the same executor.
+    private fun <T> orderedRead(block: () -> T): T = queue.submit(Callable(block)).get()
 
-    fun read(id: String): Draft = DataInputStream(file(id).openRead()).use { input ->
+    fun list() = orderedRead {
+        root.listFiles().orEmpty().filter { it.name.matches(Regex("[a-f0-9]{64}")) }
+            .sortedByDescending { it.lastModified() }.mapNotNull { f ->
+                runCatching {
+                    file(f.name).openRead().use { f.name to Document.parse(DataInputStream(it).header()) }
+                }.getOrNull()
+            }
+    }
+
+    fun read(id: String): Draft = orderedRead { readFile(id) }
+
+    private fun readFile(id: String): Draft = DataInputStream(file(id).openRead()).use { input ->
         val h = input.header()
         val mixed = ByteArray(input.readInt().also { require(it in 0..TextCodec.EDIT_BYTES) })
         input.readFully(mixed)

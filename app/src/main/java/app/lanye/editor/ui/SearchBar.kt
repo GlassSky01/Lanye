@@ -1,6 +1,8 @@
 package app.lanye.editor.ui
 
-import android.text.InputType
+import android.text.InputFilter
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.widget.*
@@ -19,6 +21,9 @@ class SearchBar(private val a: MainActivity, private val edit: SourceEdit, priva
     private val positions = ArrayList<Int>()
     private var truncated = false
     private val refresh = Runnable { update() }
+    private val highlight = BackgroundColorSpan(0xFFFFD77C.toInt())
+    private val secondaryHits = ArrayList<BackgroundColorSpan>()
+    private var activePosition = -1
 
     init {
         orientation = VERTICAL
@@ -26,6 +31,7 @@ class SearchBar(private val a: MainActivity, private val edit: SourceEdit, priva
         setBackgroundColor(pale)
         val search = a.row()
         query.apply {
+            filters = arrayOf(InputFilter.LengthFilter(512))
             imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             changed { removeCallbacks(refresh); postDelayed(refresh, 160) }
             setOnEditorActionListener { _, _, _ -> step(1); true }
@@ -76,7 +82,22 @@ class SearchBar(private val a: MainActivity, private val edit: SourceEdit, priva
         }
     }
 
+    fun dismiss() {
+        removeCallbacks(refresh)
+        clearHighlights()
+        visibility = GONE
+    }
+
+    private fun clearHighlights() {
+        edit.text.removeSpan(highlight)
+        for (span in secondaryHits) edit.text.removeSpan(span)
+        secondaryHits.clear()
+        activePosition = -1
+    }
+
     private fun update(from: Int = 0) {
+        clearHighlights()
+        if (visibility != VISIBLE) return
         positions.clear()
         truncated = false
         val term = query.text.toString()
@@ -92,6 +113,11 @@ class SearchBar(private val a: MainActivity, private val edit: SourceEdit, priva
                 position = hit + term.length
             }
             if (positions.isNotEmpty()) current = positions.indexOfFirst { it >= from }.coerceAtLeast(0)
+            for (start in positions.take(250)) {
+                val span = BackgroundColorSpan(0xFFFFF1BC.toInt())
+                secondaryHits.add(span)
+                edit.text.setSpan(span, start, start + term.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
         reveal()
     }
@@ -110,7 +136,14 @@ class SearchBar(private val a: MainActivity, private val edit: SourceEdit, priva
             else -> (current + 1).toString() + "/" + positions.size
         }
         val start = positions.getOrNull(current) ?: return
-        edit.reveal(start, start + query.length())
+        val end = start + query.length()
+        if (end > edit.length() || query.length() == 0) { removeCallbacks(refresh); post(refresh); return }
+        if (activePosition != start) {
+            edit.text.removeSpan(highlight)
+            edit.text.setSpan(highlight, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            activePosition = start
+        }
+        edit.reveal(start, end)
     }
 
     private fun replaceOne() {

@@ -16,7 +16,7 @@ fun String.ext(): String = substringAfterLast('.', "").lowercase(Locale.ROOT)
 private fun words(s: String) = s.split(' ').toSet()
 
 object Formats {
-    private val text = words("txt text log nfo srt ass vtt sub lrc org rst adoc tex bib rtftext tsvinfo diff patch todo out list readme license csvt")
+    private val text = words("txt text log nfo srt ass vtt sub lrc org rst adoc tex bib diff patch todo out list readme license csvt")
     private val code = words(
         "kt kts java py pyw js mjs cjs ts tsx jsx vue svelte css scss less sass dart go swift m mm " +
             "xml xsd xsl svg plist iml properties gradle yaml yml toml ini cfg conf config env gitignore gitattributes " +
@@ -24,7 +24,7 @@ object Formats {
             "pl pm dockerfile makefile mk cmake nginx graphql gql proto ktm smali nginxconf asm pas v hd zig jsonl ndjson jsonc json5")
     private val image = words("jpg jpeg png apng webp bmp gif heic heif avif ico dng")
     private val audio = words("mp3 m4a ogg oga opus wav aac flac mid midi amr")
-    private val video = words("mp4 m4v webm mkv mov 3gp 3gpp avi mpg mpeg tsvid")
+    private val video = words("mp4 m4v webm mkv mov 3gp 3gpp avi mpg mpeg m2ts mts")
     private val office = words("docx docm xlsx xlsm pptx pptm odt ods odp")
     private val binaries = words("doc xls ppt exe dll bin so rar 7z gz tgz bz2 xz tar class dex db sqlite sqlite3 ttf woff woff2 otf psd dat enc")
     private val exactCode = words("makefile cmakelists.txt dockerfile gemfile procfile gradlew podfile")

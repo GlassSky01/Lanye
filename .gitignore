@@ -13,6 +13,7 @@ local.properties
 *.jks
 *.p12
 *.pfx
+*.dpapi
 *.pem
 *.key
 *.crt
