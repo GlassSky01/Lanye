@@ -216,13 +216,16 @@ class DeviceChecks : Instrumentation() {
             }
             externalLink(activity)
             onUiThread { activity.open(Document.demo(Document.demos[3]), preview = false) }
-            onScreen({ views -> views.any { it is SourceEdit } }) { views ->
+            // A dialog can still receive Back after its click has been accepted. Wait for the
+            // editor window to regain input focus, not just for its underlying view to exist.
+            fun editorReady(views: List<View>) = activity.hasWindowFocus() && views.any { it is SourceEdit && it.isShown }
+            onScreen(::editorReady) { views ->
                 views.filterIsInstance<SourceEdit>().single().text.append("\n// Unsaved")
             }
             waitForIdleSync()
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             dialogClick("保存修改", "取消")
-            onScreen({ views -> views.any { it is SourceEdit } }) { views ->
+            onScreen(::editorReady) { views ->
                 check(views.filterIsInstance<SourceEdit>().single().text.endsWith("// Unsaved"))
             }
             waitForIdleSync()
@@ -241,7 +244,7 @@ class DeviceChecks : Instrumentation() {
             it.isShown && it.contentDescription in listOf("保存", "清屏阅读", "返回", "复制代码", "插入行或列")
         }
         fun reading(index: Int, next: (List<View>) -> Unit = {}) {
-            waitFor({ views -> activity.screen.where.doc?.name == demos[index] && views.any {
+            waitFor({ views -> activity.hasWindowFocus() && activity.screen.where.doc?.name == demos[index] && views.any {
                 (it is Reader || it is Grid) && it.isShown && it.height > 0
             } && hidden(views) }) { views ->
                 val place = activity.screen.where
