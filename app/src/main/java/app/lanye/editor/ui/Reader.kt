@@ -349,19 +349,14 @@ class Reader(
                 v.simpleWrapping()
                 v.setBackgroundColor(color)
                 v.pad(10, 10)
-                if (text.isNotBlank()) {
-                    v.reserveTap(screen)
-                    val links = block.tableLinks[i to j]
-                    fun details() = a.alert("单元格 " + Delimited.columnName(j) + (i + 1), text)
-                    if (links.isNullOrEmpty()) v.setOnClickListener { details() }
-                    else {
-                        v.text = SpannableStringBuilder(text).apply { addLinks(this, links) }
-                        v.setLinkTextColor(Paper.link)
-                        v.movementMethod = LinkMovementMethod.getInstance()
-                        v.setOnLongClickListener { details(); true }
-                    }
+                val links = block.tableLinks[i to j]
+                if (!links.isNullOrEmpty()) {
+                    v.text = SpannableStringBuilder(text).apply { addLinks(this, links) }
+                    v.setLinkTextColor(Paper.link)
+                    v.movementMethod = LinkMovementMethod.getInstance()
                 }
-                selection.add(v, cell = true, separator = if (j == 0) '\n' else '\t')
+                // Like a paragraph, only the link span claims a tap. Keep tabs when copying a row.
+                selection.add(v, separator = if (j == 0) '\n' else '\t')
                 line.put(v, wrap, fill, right = if (j < columns - 1) 1 else 0)
             }
             // Do not inflate a rectangular matrix of empty TextViews for sparse HTML tables.

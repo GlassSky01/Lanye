@@ -49,12 +49,10 @@ internal class DocumentSelection(private val page: Reader, private val screen: D
     private val clip = Rect()
 
     @android.annotation.SuppressLint("ClickableViewAccessibility") // ClickableSpans keep their accessibility actions.
-    fun add(view: TextView, cell: Boolean = false, separator: Char = '\n') {
+    fun add(view: TextView, separator: Char = '\n') {
         val part = Part(view, parts.lastOrNull()?.let { it.end + 1 } ?: 0, separator)
         parts.add(part)
-        // Crossing a table includes its contents, but a gesture started in a cell is the
-        // table's own detail/link/scroll interaction.
-        if (!cell) view.setOnTouchListener { _, event -> textTouch(part, event) }
+        view.setOnTouchListener { _, event -> textTouch(part, event) }
     }
 
     private val hold = Runnable {
@@ -70,7 +68,7 @@ internal class DocumentSelection(private val page: Reader, private val screen: D
         anchorStart = part.start + base + words.preceding(index + 1).coerceAtLeast(0)
         anchorEnd = part.start + base + words.following(index).coerceAtLeast(index + 1)
         cancelPress()
-        capture()
+        capture(part.view)
         choosing = true
         movedStart = false
         shiftX = 0f
@@ -80,9 +78,10 @@ internal class DocumentSelection(private val page: Reader, private val screen: D
         page.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    private fun capture() {
+    private fun capture(target: View = page) {
         screen.captureSelection()
-        page.requestDisallowInterceptTouchEvent(true)
+        // A long press inside a table must also lock its horizontal scroller while selecting.
+        target.parent.requestDisallowInterceptTouchEvent(true)
     }
 
     private fun cancelPress() {

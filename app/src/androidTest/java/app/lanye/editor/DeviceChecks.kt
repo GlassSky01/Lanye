@@ -128,6 +128,17 @@ class DeviceChecks : Instrumentation() {
         failure?.let { throw it }
     }
 
+    private fun tapCell(activity: MainActivity, cell: View, x: Float = cell.width / 2f) {
+        val pos = IntArray(2)
+        cell.getLocationInWindow(pos)
+        val t = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(t, t + action * 20, action,
+                pos[0] + x, pos[1] + cell.height / 2f, 0)
+            try { check(activity.dispatchTouchEvent(event)) } finally { event.recycle() }
+        }
+    }
+
     /** Move past the platform drag threshold without a fling, or tap the noninteractive page margin. */
     private fun pageGesture(activity: MainActivity, view: View, distance: Int = 0, duration: Long = 100L) {
         val origin = IntArray(2)
@@ -284,6 +295,21 @@ class DeviceChecks : Instrumentation() {
             documentSelection(activity, ::onScreen)
             responsiveReading(activity, ::onScreen)
             illustrations(activity, ::onScreen)
+            onUiThread { activity.open(Document.new("sample.tsv"), preview = true) }
+            onScreen({ views -> views.any { it is Grid && it.isShown } }) {
+                (activity.screen as DocumentScreen).replaceText(
+                    TextSource(Decoded("书名\t状态\n边城\t已读", TextFormat()), null))
+            }
+            onScreen({ views -> views.any { it.contentDescription == "B2 已读" && it.width > 0 } }) { views ->
+                check(views.filterIsInstance<Grid>().single().table.delimiter == '\t')
+                tapCell(activity, views.single { it.contentDescription == "B2 已读" })
+                check(!activity.screen.where.immersive)
+            }
+            dialogClick("编辑 B2", "取消")
+            onScreen({ activity.hasWindowFocus() }) {
+                check(!activity.screen.where.immersive)
+                report.appendLine("OK  Tapping a TSV value still opens its editor and keeps the tools visible")
+            }
             onUiThread { activity.open(Document.new("embedded.html"), preview = true) }
             onScreen({ views -> views.any { it is Reader && it.isShown } }) {
                 val raw = "<h1>内嵌</h1><img alt='内嵌位图' src='data:image/png;base64," +
@@ -332,13 +358,7 @@ class DeviceChecks : Instrumentation() {
                 val pos = IntArray(2)
                 views.filterIsInstance<TextView>().single { it.text.toString() == "#" }.getLocationInWindow(pos)
                 check(pos[1] == mode.top.height + activity.dp(12))
-                cell.getLocationInWindow(pos)
-                val t = SystemClock.uptimeMillis()
-                for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                    val event = MotionEvent.obtain(t, t + action * 20, action,
-                        pos[0] + activity.dp(10f), pos[1] + cell.height / 2f, 0)
-                    try { check(activity.dispatchTouchEvent(event)) } finally { event.recycle() }
-                }
+                tapCell(activity, cell, activity.dp(10f))
                 check(!activity.screen.where.immersive)
             }
             dialogClick("编辑 A1", "取消")
@@ -500,6 +520,32 @@ class DeviceChecks : Instrumentation() {
             cell.getLocationInWindow(y)
             val reader = views.filterIsInstance<Reader>().single()
             reader.scrollBy(0, y[1] - reader.height / 2)
+        }
+        // Exercise real touch dispatch. A whole-cell click listener would consume the tap
+        // or open a dialog, and a whole-cell link would navigate on the padding as well.
+        val page = activity.screen
+        for (label in listOf("Markdown", "CSV")) {
+            var scroll = 0
+            fun tap(views: List<View>) {
+                val cell = views.filterIsInstance<TextView>().single { it.text.toString() == label }
+                val x = if (label == "CSV") cell.paddingLeft / 2f else cell.width / 2f
+                tapCell(activity, cell, x)
+                check(activity.screen === page && views.filterIsInstance<Reader>().single().scrollY == scroll)
+            }
+            reading(0) { views ->
+                scroll = views.filterIsInstance<Reader>().single().scrollY
+                tap(views)
+                check(!page.where.immersive)
+            }
+            waitForIdleSync()
+            SystemClock.sleep(180)
+            waitFor({ views -> activity.hasWindowFocus() && views.any { it.isShown && it.contentDescription == "清屏阅读" } }) { views ->
+                tap(views)
+                check(page.where.immersive)
+            }
+        }
+        reading(0) { views ->
+            report.appendLine("OK  Ordinary cells and link padding toggle both ways without dialogs, navigation or scroll changes")
             tapLink(views, "CSV")
         }
         reading(1) { views ->
